@@ -20,9 +20,17 @@ function workspaceDirs(): string[] {
   return [...services, 'dashboard']
 }
 
+interface Manifest {
+  dependencies?: Record<string, string>
+  devDependencies?: Record<string, string>
+}
+
+function manifest(dir: string): Manifest {
+  return JSON.parse(readFileSync(new URL(`${dir}/package.json`, root), 'utf8')) as Manifest
+}
+
 function dependency(dir: string, name: string): string | undefined {
-  const manifest = JSON.parse(readFileSync(new URL(`${dir}/package.json`, root), 'utf8')) as { dependencies?: Record<string, string> }
-  return manifest.dependencies?.[name]
+  return manifest(dir).dependencies?.[name]
 }
 
 test('the cron and diag routes reach the pipeline, everything else the dashboard', () => {
@@ -45,6 +53,15 @@ test('every Dockerfile workspace stage copies every workspace manifest', () => {
 test('every workspace that depends on nitro pins the same version', () => {
   const pinned = new Set(workspaceDirs().map(dir => dependency(dir, 'nitro')).filter(spec => spec !== undefined))
   assert.equal(pinned.size, 1, `nitro is pinned to ${[...pinned].join(', ')}`)
+})
+
+test('a workspace that builds with rolldown depends on it', () => {
+  for (const dir of workspaceDirs()) {
+    const config = new URL(`${dir}/nitro.config.ts`, root)
+    if (!existsSync(config) || !/builder:\s*['"]rolldown['"]/.test(readFileSync(config, 'utf8'))) continue
+    const { dependencies, devDependencies } = manifest(dir)
+    assert.ok(dependencies?.rolldown ?? devDependencies?.rolldown, `${dir} builds with rolldown but does not depend on it`)
+  }
 })
 
 test('the dashboard resolves the same nitro as nuxt', () => {
