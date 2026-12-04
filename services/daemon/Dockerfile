@@ -1,7 +1,7 @@
 FROM node:26-bookworm-slim AS workspace
 
 WORKDIR /repo
-RUN corepack enable
+RUN npm install -g pnpm@12.15.0
 
 # Build context is the repo root (see `[build] dockerfile = ...` in fly.toml). We need
 # every package.json reachable so `pnpm install` can resolve the workspace graph.
@@ -35,7 +35,7 @@ ENV NODE_ENV=production
 ENV NUXT_DATA_DIR=/data
 
 WORKDIR /app
-RUN corepack enable
+RUN npm install -g pnpm@12.15.0
 
 COPY --from=daemon-deploy /deploy/daemon/ ./
 

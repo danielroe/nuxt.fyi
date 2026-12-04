@@ -28,7 +28,7 @@ You will need a [Discord webhook URL](https://support.discord.com/hc/en-us/artic
 cp .env.example .env
 # edit .env, set DISCORD_WEBHOOK_URL (and BLUESKY_* if you want)
 
-corepack enable
+npm install -g pnpm
 pnpm install
 pnpm install-extension
 pnpm --filter @nuxt-fyi/scanner exec playwright install chromium

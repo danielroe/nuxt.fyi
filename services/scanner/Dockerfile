@@ -1,7 +1,7 @@
 FROM node:26-bookworm-slim AS workspace
 
 WORKDIR /repo
-RUN corepack enable
+RUN npm install -g pnpm@12.15.0
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY services/daemon/package.json services/daemon/
@@ -33,7 +33,7 @@ ENV HOST=::
 ENV EXTENSION_DIR=/app/services/scanner/vendor/isdcac
 
 WORKDIR /app
-RUN corepack enable
+RUN npm install -g pnpm@12.15.0
 
 # We need Playwright + Chromium pre-installed before the extension fetch script runs.
 # Copying just the scanner's package.json + a minimal node_modules tree from workspace
