@@ -68,6 +68,16 @@ test('createDb refuses to build a pool without a URL', () => {
   assert.throws(() => createDb(''), /DATABASE_URL is not set/)
 })
 
+test('createDb gives up on a connection after five seconds', async () => {
+  const pooled = createDb('postgres://user:pass@127.0.0.1:1/unreachable')
+  try {
+    assert.equal(pooled.pool.options.connectionTimeoutMillis, 5_000)
+  }
+  finally {
+    await pooled.close()
+  }
+})
+
 test('the pg driver parses int8 as a number', () => {
   assert.equal(types.getTypeParser(20)('1750000000000'), 1750000000000)
 })

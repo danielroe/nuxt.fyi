@@ -94,6 +94,7 @@ export function createDb(url: string): PooledDb {
     // Neon's pooler and scale-to-zero both drop connections underneath us; recycling idle
     // clients ourselves keeps the pool from handing out one that is about to be closed.
     idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 5_000,
   })
   // A client dropped by the server emits here. Without a listener the pool's 'error'
   // event takes the whole process down; the client is discarded and the next query gets
