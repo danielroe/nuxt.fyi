@@ -22,6 +22,18 @@ test('a claim is exclusive and reads as notified', async () => {
   assert.equal(await store.hasNotified('claim.example', 'discord'), true)
 })
 
+test('an abandoned unposted claim can be taken over, a fresh or posted one cannot', async () => {
+  const now = 1_700_000_000_000
+  const old = now - store.NOTIFICATION_CLAIM_STALE_MS - 1
+  assert.equal(await store.claimNotification('stale.example', 'discord', old), true)
+  assert.equal(await store.claimNotification('stale.example', 'discord', now), true)
+  assert.equal(await store.claimNotification('stale.example', 'discord', now + 1000), false)
+
+  assert.equal(await store.claimNotification('stale-posted.example', 'discord', old), true)
+  await store.markNotificationPosted('stale-posted.example', 'discord')
+  assert.equal(await store.claimNotification('stale-posted.example', 'discord', now), false)
+})
+
 test('a claim on its own is not a post', async () => {
   await store.claimNotification('unposted.example', 'bluesky-claim')
   const row = await db.one<{ posted_at: number | null }>(

@@ -605,17 +605,22 @@ export async function hasNotified(domain: string, channel: string): Promise<bool
   return !!row
 }
 
+/** How long an unposted claim blocks other posters before it counts as abandoned. */
+export const NOTIFICATION_CLAIM_STALE_MS = 10 * 60 * 1000
+
 /**
- * Takes the `(domain, channel)` claim before posting. False means another process (or an
- * earlier run) already claimed it, so this one must not post. The row stays behind: with
- * `posted_at` set on success, without it if the poster died mid-flight.
+ * Takes the `(domain, channel)` claim before posting. False means a post already landed or
+ * another process holds a claim younger than `NOTIFICATION_CLAIM_STALE_MS`, so this one
+ * must not post. An older unposted claim belongs to a poster that died mid-flight and is
+ * taken over.
  */
-export async function claimNotification(domain: string, channel: string): Promise<boolean> {
+export async function claimNotification(domain: string, channel: string, now = Date.now()): Promise<boolean> {
   const row = await getDb().one<{ domain: string }>(`
     INSERT INTO notifications (domain, channel, claimed_at) VALUES ($1, $2, $3)
-    ON CONFLICT DO NOTHING
+    ON CONFLICT (domain, channel) DO UPDATE SET claimed_at = excluded.claimed_at
+    WHERE notifications.posted_at IS NULL AND notifications.claimed_at < $4
     RETURNING domain
-  `, [domain, channel, Date.now()])
+  `, [domain, channel, now, now - NOTIFICATION_CLAIM_STALE_MS])
   return !!row
 }
 

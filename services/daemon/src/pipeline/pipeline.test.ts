@@ -275,6 +275,16 @@ test('notify reserves the Bluesky slot atomically and retries only the blocked d
   assert.equal(net.blueskyPosts, 2)
 })
 
+test('a failure reserving the Bluesky slot releases the Bluesky claim', async () => {
+  await seedScan('slot-error.example', { scannedAt: Date.now() })
+  await db.query(`INSERT INTO meta (key, value, updated_at) VALUES ('bluesky_next_post_at', 'not-a-number', 0)`)
+  const { publisher } = recordingPublisher()
+
+  await assert.rejects(handleNotify({ domain: 'slot-error.example' }, { publish: publisher }))
+
+  assert.equal(await store.hasNotified('slot-error.example', 'bluesky'), false)
+})
+
 test('reply answers an @-mention from a fresh scan without publishing detection', async () => {
   await seedScan('reply-fresh.example', { scannedAt: Date.now() })
   const { publisher, sent } = recordingPublisher()

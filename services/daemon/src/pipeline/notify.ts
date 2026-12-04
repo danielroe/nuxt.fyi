@@ -64,7 +64,14 @@ async function postBluesky(domain: string, outcome: ScanOutcome, now: number): P
     log.debug(`[bluesky] ${domain} already claimed; skipping`)
     return
   }
-  const slot = await reserveBlueskySlot(now, config.bluesky.minIntervalMs)
+  let slot: Awaited<ReturnType<typeof reserveBlueskySlot>>
+  try {
+    slot = await reserveBlueskySlot(now, config.bluesky.minIntervalMs)
+  }
+  catch (err) {
+    await releaseNotificationClaim(domain, 'bluesky')
+    throw err
+  }
   if (!slot.reserved) {
     await releaseNotificationClaim(domain, 'bluesky')
     const wait = Math.max(1, Math.ceil(slot.waitMs / 1000))
