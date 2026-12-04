@@ -3,34 +3,118 @@ import assert from 'node:assert/strict'
 import { strToU8, zipSync } from 'fflate'
 import { createTestDb } from '../db/test-db.ts'
 import { setMeta } from '../db/meta.ts'
-import { ingestTranco, matchTranco } from './tranco.ts'
+import { ingestTranco, parseTrancoCsv } from './tranco.ts'
+import type { Db } from '../db/client.ts'
 
-const CSV = [
-  '1,nothing.example',
-  '2,matched.example',
-  '3,www.matched.example',
-  '4,UPPER.example',
-  '',
-  'garbage',
-  '5,',
-].join('\r\n')
+const CSV = '1,nothing.example\n2,matched.example\n3,www.matched.example\n4,UPPER.example\n\ngarbage\n5,'
 
-test('keeps only the ranks of domains we have scanned', () => {
-  const rows = matchTranco(CSV, new Set(['matched.example', 'www.matched.example', 'upper.example']))
-  assert.deepEqual(rows, [
+async function seedScans(db: Db, domains: string[]): Promise<void> {
+  for (const domain of domains) {
+    await db.query(
+      'INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals) VALUES ($1, 1, 0, 0, $2)',
+      [domain, '[]'],
+    )
+  }
+}
+
+async function ingestCsv(db: Db, csv: string): Promise<{ count: number, skipped: boolean }> {
+  const originalFetch = globalThis.fetch
+  const archive = zipSync({ 'top-1m.csv': strToU8(csv) })
+  globalThis.fetch = async () => new Response(archive, { status: 200 })
+  try {
+    return await ingestTranco(db, { force: true })
+  }
+  finally {
+    globalThis.fetch = originalFetch
+  }
+}
+
+test('parsing keeps usable rows and lowercases the domain', () => {
+  assert.deepEqual([...parseTrancoCsv(CSV)], [
+    { domain: 'nothing.example', rank: 1 },
     { domain: 'matched.example', rank: 2 },
     { domain: 'www.matched.example', rank: 3 },
     { domain: 'upper.example', rank: 4 },
   ])
 })
 
-test('matching is exact: a known parent domain does not admit its subdomains', () => {
-  const rows = matchTranco('1,www.example.com\n2,example.com\n3,api.example.com', new Set(['example.com']))
-  assert.deepEqual(rows, [{ domain: 'example.com', rank: 2 }])
+test('parsing handles CRLF line endings and an empty input', () => {
+  assert.deepEqual([...parseTrancoCsv('1,a.example\r\n2,b.example\r\n')], [
+    { domain: 'a.example', rank: 1 },
+    { domain: 'b.example', rank: 2 },
+  ])
+  assert.deepEqual([...parseTrancoCsv('')], [])
 })
 
-test('an empty CSV matches nothing', () => {
-  assert.deepEqual(matchTranco('', new Set(['example.com'])), [])
+test('only domains we have scanned end up in tranco_rank', async () => {
+  const db = await createTestDb()
+  try {
+    await seedScans(db, ['matched.example', 'www.matched.example', 'upper.example'])
+    const result = await ingestCsv(db, CSV)
+    assert.deepEqual(result, { count: 3, skipped: false })
+    const rows = await db.query<{ domain: string, rank: number }>('SELECT domain, rank FROM tranco_rank ORDER BY rank')
+    assert.deepEqual(rows, [
+      { domain: 'matched.example', rank: 2 },
+      { domain: 'www.matched.example', rank: 3 },
+      { domain: 'upper.example', rank: 4 },
+    ])
+  }
+  finally {
+    await db.close()
+  }
+})
+
+test('a Tranco domain only matches the scans domain itself or its www form', async () => {
+  const db = await createTestDb()
+  try {
+    await seedScans(db, ['example.com'])
+    await ingestCsv(db, '1,www.example.com\n2,example.com\n3,api.example.com')
+    const rows = await db.query<{ domain: string }>('SELECT domain FROM tranco_rank')
+    assert.deepEqual(rows, [{ domain: 'example.com' }])
+  }
+  finally {
+    await db.close()
+  }
+})
+
+test('a www-prefixed scan is matched by the bare Tranco domain', async () => {
+  const db = await createTestDb()
+  try {
+    await seedScans(db, ['www.matched.example'])
+    await ingestCsv(db, '7,matched.example')
+    const rows = await db.query<{ domain: string, rank: number }>('SELECT domain, rank FROM tranco_rank')
+    assert.deepEqual(rows, [{ domain: 'matched.example', rank: 7 }])
+  }
+  finally {
+    await db.close()
+  }
+})
+
+test('a repeated Tranco domain keeps the first rank', async () => {
+  const db = await createTestDb()
+  try {
+    await seedScans(db, ['dup.example'])
+    await ingestCsv(db, '2,dup.example\n9,dup.example')
+    const rows = await db.query<{ domain: string, rank: number }>('SELECT domain, rank FROM tranco_rank')
+    assert.deepEqual(rows, [{ domain: 'dup.example', rank: 2 }])
+  }
+  finally {
+    await db.close()
+  }
+})
+
+test('an ingest replaces the previous ranks wholesale', async () => {
+  const db = await createTestDb()
+  try {
+    await seedScans(db, ['old.example', 'new.example'])
+    await ingestCsv(db, '1,old.example')
+    await ingestCsv(db, '1,new.example')
+    const rows = await db.query<{ domain: string }>('SELECT domain FROM tranco_rank')
+    assert.deepEqual(rows, [{ domain: 'new.example' }])
+  }
+  finally {
+    await db.close()
+  }
 })
 
 test('a recent ingest skips the download', async () => {
@@ -44,39 +128,14 @@ test('a recent ingest skips the download', async () => {
   }
 })
 
-test('ranks are stored for the www-stripped form of a scanned domain', async () => {
-  const db = await createTestDb()
-  const originalFetch = globalThis.fetch
-  try {
-    await db.query(
-      'INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals) VALUES ($1, 1, 1, 9, $2)',
-      ['www.matched.example', '[]'],
-    )
-    const zip = zipSync({ 'top-1m.csv': strToU8('1,nothing.example\n2,matched.example\n3,www.matched.example') })
-    globalThis.fetch = (async () => new Response(zip, { status: 200 })) as typeof fetch
-
-    const result = await ingestTranco(db, { force: true })
-    assert.deepEqual(result, { count: 2, skipped: false })
-    const rows = await db.query<{ domain: string, rank: number }>('SELECT domain, rank FROM tranco_rank ORDER BY rank')
-    assert.deepEqual(rows, [
-      { domain: 'matched.example', rank: 2 },
-      { domain: 'www.matched.example', rank: 3 },
-    ])
-  }
-  finally {
-    globalThis.fetch = originalFetch
-    await db.close()
-  }
-})
-
 test('a forced ingest ignores the freshness window', async () => {
   const db = await createTestDb()
   const originalFetch = globalThis.fetch
   let fetched = 0
-  globalThis.fetch = (async () => {
+  globalThis.fetch = async () => {
     fetched++
     return new Response('not a zip', { status: 500 })
-  }) as typeof fetch
+  }
   try {
     await setMeta(db, 'tranco_ingested_at', String(Date.now()))
     await assert.rejects(ingestTranco(db, { force: true }), /tranco returned 500/)
