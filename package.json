@@ -40,6 +40,7 @@
     "ingest-tranco": "pnpm --filter @nuxt-fyi/daemon ingest-tranco",
     "ingest-nuxt-versions": "pnpm --filter @nuxt-fyi/daemon ingest-nuxt-versions",
     "backfill-images": "pnpm --filter @nuxt-fyi/daemon backfill-images",
-    "backfill-nsfw": "pnpm --filter @nuxt-fyi/daemon backfill-nsfw"
+    "backfill-nsfw": "pnpm --filter @nuxt-fyi/daemon backfill-nsfw",
+    "decode-entities": "pnpm --filter @nuxt-fyi/daemon decode-entities"
   }
 }

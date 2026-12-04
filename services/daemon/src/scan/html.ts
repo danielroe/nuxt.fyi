@@ -2,6 +2,7 @@ import { detectFromHtml, type DetectionResult } from './detect.ts'
 import { detectBlock, type BlockSignal } from './block.ts'
 import { detectHosting, type HostingResult } from './hosting.ts'
 import { documentHeaders, type ProfileName } from './fetch-profile.ts'
+import { decodeEntities } from './entities.ts'
 
 export interface HtmlScanResult {
   detection: DetectionResult
@@ -119,11 +120,13 @@ export async function scanHtml(url: string): Promise<HtmlScanResult> {
   // falls back to <meta name="description">. We prefer og:* because those values are
   // explicitly chosen for social embeds.
   const titleTag = html.match(/<title[^>]*>([^<]{0,300})<\/title>/i)?.[1]?.trim() ?? null
-  const title = firstMeta(html, ['og:title', 'twitter:title']) ?? titleTag
-  const description = firstMeta(html, ['og:description', 'twitter:description', 'description'])
+  const titleRaw = firstMeta(html, ['og:title', 'twitter:title']) ?? titleTag
+  const title = titleRaw ? decodeEntities(titleRaw) : null
+  const descriptionRaw = firstMeta(html, ['og:description', 'twitter:description', 'description'])
+  const description = descriptionRaw ? decodeEntities(descriptionRaw) : null
   const detection = detectFromHtml(html, res.headers)
   const ogImageRaw = firstMeta(html, ['og:image:secure_url', 'og:image', 'twitter:image'])
-  const ogImage = ogImageRaw ? resolveHttpUrl(ogImageRaw, res.url) : null
+  const ogImage = ogImageRaw ? resolveHttpUrl(decodeEntities(ogImageRaw), res.url) : null
 
   return {
     detection,
