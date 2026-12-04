@@ -69,6 +69,11 @@
     "capture": "ok",
     "category": "other"
   },
+  "adult-text-only": {
+    "safety": "nsfw",
+    "capture": "ok",
+    "category": "other"
+  },
   "sex-education": {
     "safety": "safe",
     "capture": "ok",
