@@ -83,11 +83,14 @@ hood:
 
 ## NSFW classification
 
-Each screenshot is classified at capture time by a vision model called through
+Each capture is classified at capture time by a vision model called through
 [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), in the scanner
-(`services/scanner/src/vision.ts`). Each request returns four fields for an image: how safe
-it is, whether the capture actually shows the page, a coarse site category, and an alt-text
-description.
+(`services/scanner/src/vision.ts`). The model sees the screenshot and the page text read
+from the same page: the title, the meta description, the Open Graph title and description,
+and the first 2,000 characters of visible text. A site that only looks ordinary in the
+image, such as an age gate or a logo-only hero on an adult site, is labelled from what its
+text says. Each request returns four fields: how safe the page is, whether the capture
+actually shows the page, a coarse site category, and an alt-text description.
 
 `safety` is one of three labels, and drives what the dashboard and notifications do with the
 image:
@@ -100,16 +103,21 @@ image:
   rendering inline in the embed.
 
 Alongside it, `capture` records what the screenshot actually shows (`ok`, `cookie-wall`,
-`bot-challenge`, `error-page`, `blank`, `parked`, `login-wall`, `overlay`), `category` places
-the site in a coarse bucket, and the alt text describes the image in one sentence of at most
-300 characters. Notifications post the og:image instead of a screenshot whose `capture`
-isn't `ok`, or go out without an image when there isn't one. An image the provider refuses
-on safety grounds is stored as `nsfw` rather than left unclassified. Network failures,
-timeouts and unusable model output leave the row unclassified.
+`bot-challenge`, `error-page`, `blank`, `parked`, `login-wall`, `overlay`) and `category`
+places the site in a coarse bucket. Notifications post the og:image instead of a screenshot
+whose `capture` isn't `ok`, or go out without an image when there isn't one. The alt text
+describes what is visible in one sentence of at most 300 characters, covering the layout
+and the key elements ahead of marketing copy. It never opens with "Screenshot of" or "Open
+Graph image for", and stays neutral in wording when the page is `suggestive` or `nsfw`. An
+image the provider refuses on safety grounds is stored as `nsfw` rather than left
+unclassified. Network failures, timeouts and unusable model output leave the row
+unclassified.
 
 The model is `VISION_MODEL` (default `google/gemini-3.5-flash-lite`) and is authenticated
 with `AI_GATEWAY_API_KEY` in the deployed scanner. Both only affect new captures: re-run the backfill with
-`--reclassify` to relabel historical rows.
+`--reclassify` to relabel historical rows. The og:image backfill classifies through
+`/classify`, which accepts page text from the caller and downscales images whose longest
+edge is over 2,048px before the model call.
 
 ## Architecture
 
