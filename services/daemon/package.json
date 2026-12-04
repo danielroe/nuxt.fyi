@@ -35,7 +35,7 @@
     "import-sqlite": "node --env-file-if-exists=../../.env src/cli/import-sqlite.ts"
   },
   "dependencies": {
-    "@atproto/api": "^0.29.0",
+    "@atproto/api": "^0.32.0",
     "@imagekit/nodejs": "^7.6.2",
     "@vercel/oidc": "^5.0.1",
     "@vercel/queue": "^0.11.1",
@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@types/pg": "^8.23.1",
     "typescript": "6.0.3"
   }
