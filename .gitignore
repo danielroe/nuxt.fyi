@@ -11,4 +11,5 @@ vendor/
 *.log
 dashboard/.nuxt
 dashboard/.output
+dashboard/.vercel
 services/scanner/.output

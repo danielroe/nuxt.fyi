@@ -27,9 +27,8 @@ export interface StatsResponse {
     notifications: number
     pendingScan: number
     blocked: number
-    // The handler's `as unknown as CountRow` cast already asserts non-null on this
-    // (SQL `MAX` can return null on an empty table, but we accept that risk to keep
-    // the template binding for `<NuxtTime :datetime>` simple).
+    // SQL `MAX` returns null on an empty table, but the type stays non-null to keep the
+    // template binding for `<NuxtTime :datetime>` simple.
     lastScanAt: number
   }
   versions: Array<{ version: string, count: number, bucket: VersionBucket }>

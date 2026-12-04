@@ -1,7 +1,7 @@
 import { defineCachedHandler } from 'nitro/cache'
 import { getQuery } from 'nuxt/server'
 import type { RecentResponse } from '#shared/api'
-import { getDb } from '../utils/db'
+import { query } from '../utils/db'
 
 /** Allowlist mapping URL-friendly sort names to SQL fragments. */
 const SORTS: Record<string, string> = {
@@ -14,14 +14,14 @@ const SORTS: Record<string, string> = {
 
 const FILTERS = new Set(['all', 'nuxt', 'not-nuxt', 'error', 'pending'])
 
-export default defineCachedHandler((event): RecentResponse => {
-  const query = getQuery(event)
-  const limit = Math.min(200, Math.max(1, Number(query.limit) || 100))
+export default defineCachedHandler(async (event): Promise<RecentResponse> => {
+  const eventQuery = getQuery(event)
+  const limit = Math.min(200, Math.max(1, Number(eventQuery.limit) || 100))
 
-  const sortKey = typeof query.sort === 'string' && SORTS[query.sort] ? query.sort : 'last_seen'
-  const orderRaw = typeof query.order === 'string' ? query.order.toLowerCase() : 'desc'
+  const sortKey = typeof eventQuery.sort === 'string' && SORTS[eventQuery.sort] ? eventQuery.sort : 'last_seen'
+  const orderRaw = typeof eventQuery.order === 'string' ? eventQuery.order.toLowerCase() : 'desc'
   const order = orderRaw === 'asc' ? 'ASC' : 'DESC'
-  const filter = typeof query.filter === 'string' && FILTERS.has(query.filter) ? query.filter : 'all'
+  const filter = typeof eventQuery.filter === 'string' && FILTERS.has(eventQuery.filter) ? eventQuery.filter : 'all'
 
   const sortCol = SORTS[sortKey]!
   // Push unscanned rows to the end regardless of direction when sorting by a scans column.
@@ -37,16 +37,7 @@ export default defineCachedHandler((event): RecentResponse => {
     case 'pending': where = 's.domain IS NULL'; break
   }
 
-  const db = getDb()
-  const rows = db.prepare(`
-    SELECT d.domain, d.first_seen_at, d.last_seen_at, d.seen_count,
-           s.is_nuxt, s.nuxt_version, s.confidence, s.scanned_at, s.error
-    FROM domains d
-    LEFT JOIN scans s ON s.domain = d.domain
-    WHERE ${where}
-    ORDER BY ${orderClause}
-    LIMIT ?
-  `).all(limit) as unknown as Array<{
+  const rows = await query<{
     domain: string
     first_seen_at: number
     last_seen_at: number
@@ -56,7 +47,15 @@ export default defineCachedHandler((event): RecentResponse => {
     confidence: number | null
     scanned_at: number | null
     error: string | null
-  }>
+  }>(`
+    SELECT d.domain, d.first_seen_at, d.last_seen_at, d.seen_count,
+           s.is_nuxt, s.nuxt_version, s.confidence, s.scanned_at, s.error
+    FROM domains d
+    LEFT JOIN scans s ON s.domain = d.domain
+    WHERE ${where}
+    ORDER BY ${orderClause}
+    LIMIT $1
+  `, [limit])
 
   return {
     sort: sortKey,
@@ -78,8 +77,11 @@ export default defineCachedHandler((event): RecentResponse => {
 }, {
   swr: true,
   maxAge: 1,
+  // The cached handler strips the query string from the request it passes to the handler
+  // unless the parameters are listed here.
+  allowQuery: ['limit', 'sort', 'order', 'filter'],
   getKey: event => {
-    const query = getQuery(event)
-    return `recent:${query.limit ?? 100}:${query.sort ?? 'last_seen'}:${query.order ?? 'desc'}:${query.filter ?? 'all'}`
-  }
+    const eventQuery = getQuery(event)
+    return `recent:${eventQuery.limit ?? 100}:${eventQuery.sort ?? 'last_seen'}:${eventQuery.order ?? 'desc'}:${eventQuery.filter ?? 'all'}`
+  },
 })

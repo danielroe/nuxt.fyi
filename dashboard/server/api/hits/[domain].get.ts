@@ -1,24 +1,29 @@
 import { createError, defineEventHandler, getRouterParam } from 'nuxt/server'
 import type { HitDetailResponse, Signal } from '#shared/api'
-import { getDb, type ScanRow, type DomainRow, type NotificationRow } from '../../utils/db'
+import { one, query, type DomainRow, type NotificationRow, type ScanRow } from '../../utils/db'
 import { imageSourcesFor } from '../../utils/image-url'
 
-export default defineEventHandler((event): HitDetailResponse => {
+export default defineEventHandler(async (event): Promise<HitDetailResponse> => {
   const domain = getRouterParam(event, 'domain')
   if (!domain) throw createError({ status: 400, statusText: 'domain required' })
 
-  const db = getDb()
-  const scan = db.prepare(`SELECT * FROM scans WHERE domain = ?`).get(domain) as unknown as ScanRow | undefined
+  const scan = await one<ScanRow>(`SELECT * FROM scans WHERE domain = $1`, [domain])
   if (!scan) throw createError({ status: 404, statusText: 'not found' })
 
-  const seen = db.prepare(`SELECT * FROM domains WHERE domain = ?`).get(domain) as unknown as DomainRow | undefined
-  const notifications = db.prepare(`SELECT * FROM notifications WHERE domain = ? ORDER BY posted_at`).all(domain) as unknown as NotificationRow[]
-  const rank = (db.prepare(
-    `SELECT rank FROM tranco_rank WHERE domain = ? OR domain = REPLACE(?, 'www.', '') LIMIT 1`,
-  ).get(domain, domain) as { rank: number } | undefined)?.rank ?? null
+  const [seen, notifications, rankRow] = await Promise.all([
+    one<DomainRow>(`SELECT * FROM domains WHERE domain = $1`, [domain]),
+    query<NotificationRow>(
+      `SELECT * FROM notifications WHERE domain = $1 AND posted_at IS NOT NULL ORDER BY posted_at`,
+      [domain],
+    ),
+    one<{ rank: number }>(
+      `SELECT rank FROM tranco_rank WHERE domain = $1 OR domain = REPLACE($1, 'www.', '') LIMIT 1`,
+      [domain],
+    ),
+  ])
 
   return {
-    rank,
+    rank: rankRow?.rank ?? null,
     domain: scan.domain,
     isNuxt: !!scan.is_nuxt,
     scannedAt: scan.scanned_at,
@@ -38,6 +43,6 @@ export default defineEventHandler((event): HitDetailResponse => {
     firstSeenAt: seen?.first_seen_at ?? null,
     lastSeenAt: seen?.last_seen_at ?? null,
     seenCount: seen?.seen_count ?? null,
-    notifications: notifications.map(n => ({ channel: n.channel, postedAt: n.posted_at })),
+    notifications: notifications.map(n => ({ channel: n.channel, postedAt: n.posted_at! })),
   }
 })

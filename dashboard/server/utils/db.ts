@@ -1,36 +1,47 @@
-import { DatabaseSync } from 'node:sqlite'
-import { existsSync } from 'node:fs'
-import { resolve, join } from 'node:path'
-import { createError, useRuntimeConfig } from 'nuxt/server'
+import { attachDatabasePool } from '@vercel/functions/db-connections'
+import { createError } from 'nuxt/server'
+import { Pool, types } from 'pg'
 
-let cached: DatabaseSync | null = null
-let loggedPath = false
+// Return Postgres int8 (OID 20, the type of every `COUNT(*)`) as a JS number.
+types.setTypeParser(20, Number)
 
-function dbPath(): string {
-  return join(resolve(useRuntimeConfig().dataDir), 'nuxt-fyi.db')
-}
+let cached: Pool | null = null
+let logged = false
 
 /**
- * Opens the daemon's SQLite database read-only. Cached for the process lifetime; safe
- * across concurrent Nitro request handlers because WAL mode lets readers proceed without
- * blocking each other or the writer.
+ * Returns the shared Postgres pool, creating it on first use. Registered with
+ * `attachDatabasePool` so Vercel keeps the function instance alive while pooled
+ * connections drain; the call is a no-op outside Vercel.
  */
-export function getDb(): DatabaseSync {
+export function getPool(): Pool {
   if (cached) return cached
-  const path = dbPath()
-  if (!loggedPath) {
-    console.log(`[dashboard] sqlite path: ${path}`)
-    loggedPath = true
-  }
-  if (!existsSync(path)) {
+  const connectionString = process.env.DATABASE_URL
+  if (!connectionString) {
     throw createError({
       status: 503,
       statusText: 'Service Unavailable',
-      message: `daemon database not yet available at ${path}`,
+      message: 'DATABASE_URL is not configured',
     })
   }
-  cached = new DatabaseSync(path, { readOnly: true })
-  return cached
+  if (!logged) {
+    console.log('[dashboard] postgres pool created')
+    logged = true
+  }
+  const pool = new Pool({ connectionString, idleTimeoutMillis: 10_000 })
+  pool.on('error', err => console.error('[dashboard] postgres pool error', err))
+  attachDatabasePool(pool)
+  cached = pool
+  return pool
+}
+
+export async function query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const result = await getPool().query(sql, params)
+  return result.rows as T[]
+}
+
+export async function one<T>(sql: string, params: unknown[] = []): Promise<T | null> {
+  const rows = await query<T>(sql, params)
+  return rows[0] ?? null
 }
 
 export interface ScanRow {
@@ -56,6 +67,10 @@ export interface ScanRow {
   http_status: number | null
   hosting_platform: string | null
   hosting_cdn: string | null
+  alt_text: string | null
+  capture_quality: string | null
+  site_category: string | null
+  vision_model: string | null
 }
 
 export interface DomainRow {
@@ -68,5 +83,6 @@ export interface DomainRow {
 export interface NotificationRow {
   domain: string
   channel: string
-  posted_at: number
+  claimed_at: number
+  posted_at: number | null
 }

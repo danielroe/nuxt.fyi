@@ -23,6 +23,21 @@ const FIXTURES = !!process.env.NUXT_FIXTURES
 
 const buckets = new Map<string, { count: number, resetAt: number }>()
 
+// `x-vercel-forwarded-for` and `fly-client-ip` are set by the platform edge and cannot be
+// spoofed there, so each is trusted only where its platform sets it.
+function clientIp(headers: Headers): string | undefined {
+  if (process.env.VERCEL) {
+    const vercelIp = headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
+    if (vercelIp) return vercelIp
+  }
+  if (process.env.FLY_APP_NAME) {
+    const flyIp = headers.get('fly-client-ip')?.trim()
+    if (flyIp) return flyIp
+  }
+  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  return forwarded || undefined
+}
+
 export default defineEventHandler(async (event): Promise<SubmitResult> => {
   if (FIXTURES) {
     return {
@@ -34,12 +49,7 @@ export default defineEventHandler(async (event): Promise<SubmitResult> => {
   }
 
   sweep(buckets)
-  // `fly-client-ip` is the trusted source on Fly. Fall back to standard headers for
-  // local dev where the request comes straight off the loopback interface.
-  const ip = event.req.headers.get('fly-client-ip')
-    ?? event.req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    ?? getRequestIP(event, { xForwardedFor: true })
-    ?? 'unknown'
+  const ip = clientIp(event.req.headers) ?? getRequestIP(event, { xForwardedFor: true }) ?? 'unknown'
 
   const gate = rateLimit(buckets, ip, RATE_LIMIT, RATE_WINDOW_MS)
   event.res.headers.set('x-ratelimit-limit', String(RATE_LIMIT))

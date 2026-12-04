@@ -1,36 +1,73 @@
-import { defineEventHandler } from 'nuxt/server'
 import type { StatsResponse, VersionBucket } from '#shared/api'
-import { getDb } from '../utils/db'
+import { defineEventHandler } from 'nuxt/server'
+import { one, query } from '../utils/db'
 import { fixtureStats } from '../utils/fixtures'
 import { getPublishedNuxtVersions } from '../utils/nuxt-versions'
 
-interface CountRow { c: number }
+interface ScanCountsRow {
+  scans: number
+  nuxt_hits: number
+  errors: number
+  blocked: number
+  last_scan_at: number
+}
 
-export default defineEventHandler((): StatsResponse => {
+interface DomainCountsRow {
+  domains: number
+  pending_scan: number
+}
+
+export default defineEventHandler(async (): Promise<StatsResponse> => {
   if (process.env.NUXT_FIXTURES) return fixtureStats
-  const db = getDb()
-  const c = (sql: string): number => (db.prepare(sql).get() as unknown as CountRow).c
-  const published = getPublishedNuxtVersions()
+
+  const [scanCounts, domainCounts, notificationChannels, rawVersions, hosting, published] = await Promise.all([
+    one<ScanCountsRow>(`
+      SELECT COUNT(*) AS scans,
+             COUNT(*) FILTER (WHERE is_nuxt = 1) AS nuxt_hits,
+             COUNT(*) FILTER (WHERE error IS NOT NULL) AS errors,
+             COUNT(*) FILTER (WHERE outcome = 'blocked') AS blocked,
+             MAX(scanned_at) AS last_scan_at
+      FROM scans
+    `),
+    // `scans.domain` is the primary key, so the left join yields exactly one row per domain.
+    one<DomainCountsRow>(`
+      SELECT COUNT(*) AS domains,
+             COUNT(*) FILTER (WHERE s.domain IS NULL) AS pending_scan
+      FROM domains d
+      LEFT JOIN scans s ON s.domain = d.domain
+    `),
+    query<{ channel: string, count: number }>(`
+      SELECT channel, COUNT(*) AS count FROM notifications
+      WHERE posted_at IS NOT NULL
+      GROUP BY channel
+    `),
+    query<{ version: string, count: number }>(`
+      SELECT COALESCE(nuxt_version, 'unknown') AS version, COUNT(*) AS count
+      FROM scans WHERE is_nuxt = 1
+      GROUP BY version ORDER BY COUNT(*) DESC
+    `),
+    query<{ label: string, count: number }>(`
+      SELECT COALESCE(
+        hosting_platform,
+        CASE WHEN hosting_cdn IS NOT NULL THEN hosting_cdn || ' (cdn)' END,
+        'unknown'
+      ) AS label, COUNT(*) AS count
+      FROM scans WHERE is_nuxt = 1
+      GROUP BY label ORDER BY COUNT(*) DESC
+    `),
+    getPublishedNuxtVersions(),
+  ])
 
   const stats = {
-    domains: c('SELECT COUNT(*) AS c FROM domains'),
-    scans: c('SELECT COUNT(*) AS c FROM scans'),
-    nuxtHits: c('SELECT COUNT(*) AS c FROM scans WHERE is_nuxt = 1'),
-    errors: c('SELECT COUNT(*) AS c FROM scans WHERE error IS NOT NULL'),
-    notifications: c('SELECT COUNT(*) AS c FROM notifications'),
-    blocked: c(`SELECT COUNT(*) AS c FROM scans WHERE outcome = 'blocked'`),
-    pendingScan: c(`
-      SELECT COUNT(*) AS c FROM domains d
-      WHERE NOT EXISTS (SELECT 1 FROM scans s WHERE s.domain = d.domain)
-    `),
-    lastScanAt: (db.prepare('SELECT MAX(scanned_at) AS c FROM scans').get() as unknown as CountRow).c,
+    domains: domainCounts!.domains,
+    scans: scanCounts!.scans,
+    nuxtHits: scanCounts!.nuxt_hits,
+    errors: scanCounts!.errors,
+    notifications: notificationChannels.reduce((sum, row) => sum + row.count, 0),
+    blocked: scanCounts!.blocked,
+    pendingScan: domainCounts!.pending_scan,
+    lastScanAt: scanCounts!.last_scan_at,
   }
-
-  const rawVersions = db.prepare(`
-    SELECT COALESCE(nuxt_version, 'unknown') AS version, COUNT(*) AS count
-    FROM scans WHERE is_nuxt = 1
-    GROUP BY version ORDER BY count DESC
-  `).all() as unknown as Array<{ version: string, count: number }>
 
   // Versions split into three buckets used by the dashboard's chart vs. sidebar:
   //   'published'    - found in npm's nuxt registry
@@ -46,20 +83,6 @@ export default defineEventHandler((): StatsResponse => {
     else bucket = published.has(row.version) ? 'published' : 'off-registry'
     return { ...row, bucket }
   })
-
-  const hosting = db.prepare(`
-    SELECT COALESCE(
-      hosting_platform,
-      CASE WHEN hosting_cdn IS NOT NULL THEN hosting_cdn || ' (cdn)' END,
-      'unknown'
-    ) AS label, COUNT(*) AS count
-    FROM scans WHERE is_nuxt = 1
-    GROUP BY label ORDER BY count DESC
-  `).all() as unknown as Array<{ label: string, count: number }>
-
-  const notificationChannels = db.prepare(`
-    SELECT channel, COUNT(*) AS count FROM notifications GROUP BY channel
-  `).all() as unknown as Array<{ channel: string, count: number }>
 
   return { stats, versions, hosting, notificationChannels }
 })

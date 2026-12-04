@@ -1,21 +1,24 @@
 // `NUXT_UI_ONLY=1 nuxt dev` proxies every `/api/**` request to the deployed dashboard
-// (override the target with `NUXT_UI_ONLY_TARGET`) so UI work doesn't need a populated
-// local SQLite database. The flag is read once at config-eval time, so it only takes
-// effect for the dev session it started.
+// (override the target with `NUXT_UI_ONLY_TARGET`) so UI work doesn't need a reachable
+// database. The flag is read once at config-eval time, so it only takes effect for the
+// dev session it started.
 //
 // `NUXT_FIXTURES=1 nuxt dev` serves static dummy data from `server/utils/fixtures.ts`
-// instead of hitting SQLite or the deployed dashboard. Use it for offline UI work and
+// instead of hitting Postgres or the deployed dashboard. Use it for offline UI work and
 // for reproducing rendering bugs (eg. the home-page SVG overflow) without prod data.
 const uiOnly = !!process.env.NUXT_UI_ONLY
 const uiOnlyTarget = process.env.NUXT_UI_ONLY_TARGET || 'https://nuxt.fyi'
+
+// The read APIs tolerate a few seconds of staleness, so let the CDN absorb the repeat
+// traffic.
+const cdnCache = () => ({
+  headers: { 'cache-control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=300' },
+})
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-01-01',
   devtools: { enabled: true },
   modules: ['@nuxt/image'],
-  runtimeConfig: {
-    dataDir: '../data',
-  },
   image: {
     imagekit: {
       // The endpoint is a public identifier (visible in every delivered image URL), so
@@ -38,7 +41,14 @@ export default defineNuxtConfig({
           '/api/**': { proxy: `${uiOnlyTarget}/api/**`, swr: false },
         },
       }
-    : {}),
+    : {
+        routeRules: {
+          '/api/stats': cdnCache(),
+          '/api/hits': cdnCache(),
+          '/api/hits/**': cdnCache(),
+          '/api/recent': cdnCache(),
+        },
+      }),
   app: {
     head: {
       title: 'nuxt.fyi',
