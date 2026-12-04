@@ -10,6 +10,12 @@ export interface ImageSources {
   ogImageKey: string | null
   ogImageUrl: string | null
   nsfwLabel: NsfwLabel | null
+  /** Vision-model description of the screenshot, usable as the screenshot's `alt`. Null
+   *  when the row was never classified. */
+  altText: string | null
+  /** Vision-model verdict on the screenshot: `ok` when it shows the page, a wall or
+   *  failure state otherwise. Null when the row was never classified. */
+  captureQuality: string | null
 }
 
 export interface Signal {
@@ -49,6 +55,8 @@ export interface HitRow {
   finalUrl: string | null
   title: string | null
   image: ImageSources
+  /** Coarse bucket from the vision model (e.g. 'docs', 'saas'). */
+  siteCategory: string | null
   // `domains.seen_count` is set on insert, but the LEFT JOIN can theoretically miss
   // (no observed cases in practice). Keep nullable for safety.
   seenCount: number | null
@@ -86,6 +94,8 @@ export interface HitDetailResponse {
   hostingPlatform: string | null
   hostingCdn: string | null
   image: ImageSources
+  /** Coarse bucket from the vision model (e.g. 'docs', 'saas'). */
+  siteCategory: string | null
   redirectedTo: string | null
   firstSeenAt: number | null
   lastSeenAt: number | null

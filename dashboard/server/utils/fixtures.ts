@@ -1,10 +1,10 @@
 /**
  * Static fixture payloads served when `NUXT_FIXTURES=1` so the dashboard can be
  * previewed (and responsive-layout / SVG bugs reproduced) without a populated
- * SQLite database. Numbers are roughly shaped like production but otherwise made up.
+ * Postgres database. Numbers are roughly shaped like production but otherwise made up.
  */
 
-import type { StatsResponse, VersionBucket } from '#shared/api'
+import type { HitDetailResponse, HitRow, HitsResponse, StatsResponse, VersionBucket } from '#shared/api'
 
 interface VersionRow { version: string, count: number, bucket: VersionBucket }
 
@@ -72,4 +72,103 @@ export const fixtureStats: StatsResponse = {
     { channel: 'bluesky', count: 8_204 },
     { channel: 'mastodon', count: 723 },
   ],
+}
+
+const fixtureImage = (domain: string, overrides: Partial<HitRow['image']> = {}): HitRow['image'] => ({
+  screenshotKey: `/nuxt-fyi/screenshots/${domain}.jpg`,
+  ogImageKey: `/nuxt-fyi/og-images/${domain}.png`,
+  ogImageUrl: null,
+  nsfwLabel: 'safe',
+  altText: null,
+  captureQuality: 'ok',
+  ...overrides,
+})
+
+export const fixtureHits: HitsResponse = {
+  total: 3,
+  page: 1,
+  pageSize: 30,
+  pageCount: 1,
+  sort: 'scanned_at',
+  order: 'desc',
+  hits: [
+    {
+      domain: 'nuxt.com',
+      scannedAt: now - 7 * 60_000,
+      version: '4.3.0',
+      confidence: 15,
+      signals: [
+        { name: '__NUXT_DATA__', weight: 5 },
+        { name: 'generator-meta', weight: 3, detail: 'Nuxt 4.3.0' },
+      ],
+      finalUrl: 'https://nuxt.com/',
+      title: 'Nuxt: The Intuitive Vue Framework',
+      image: fixtureImage('nuxt.com', {
+        altText: 'A documentation homepage with a large "Nuxt" wordmark and a sidebar of guide links.',
+      }),
+      siteCategory: 'docs',
+      seenCount: 412,
+      rank: 1_204,
+    },
+    {
+      domain: 'bakery.example',
+      scannedAt: now - 42 * 60_000,
+      version: '3.17.7',
+      confidence: 11,
+      signals: [{ name: 'nuxt-div', weight: 5 }, { name: 'nuxt-assets', weight: 4 }],
+      finalUrl: 'https://bakery.example/',
+      title: 'Sourdough, daily',
+      image: fixtureImage('bakery.example', {
+        altText: 'A bakery homepage with a cookie-consent dialog covering the header and product photos.',
+        captureQuality: 'cookie-wall',
+      }),
+      siteCategory: 'shop',
+      seenCount: 6,
+      rank: null,
+    },
+    {
+      domain: 'studio.example',
+      scannedAt: now - 3 * 60 * 60_000,
+      version: null,
+      confidence: 8,
+      signals: [{ name: 'nuxt-payload', weight: 5 }],
+      finalUrl: 'https://studio.example/',
+      title: null,
+      image: fixtureImage('studio.example', {
+        nsfwLabel: 'nsfw',
+        altText: 'A photography portfolio with a grid of full-body portraits.',
+      }),
+      siteCategory: 'portfolio',
+      seenCount: 1,
+      rank: null,
+    },
+  ],
+}
+
+export function fixtureHitDetail(domain: string): HitDetailResponse {
+  const hit = fixtureHits.hits[0]!
+  return {
+    rank: hit.rank,
+    domain,
+    isNuxt: true,
+    scannedAt: hit.scannedAt,
+    version: hit.version,
+    confidence: hit.confidence,
+    signals: hit.signals,
+    finalUrl: `https://${domain}/`,
+    title: hit.title,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: 'vercel',
+    hostingCdn: null,
+    image: hit.image,
+    siteCategory: hit.siteCategory,
+    redirectedTo: null,
+    firstSeenAt: now - 30 * 24 * 60 * 60_000,
+    lastSeenAt: now - 60 * 60_000,
+    seenCount: hit.seenCount,
+    notifications: [{ channel: 'bluesky', postedAt: hit.scannedAt + 60_000 }],
+  }
 }

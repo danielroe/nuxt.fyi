@@ -1,11 +1,13 @@
 import { createError, defineEventHandler, getRouterParam } from 'nuxt/server'
 import type { HitDetailResponse, Signal } from '#shared/api'
 import { one, query, type DomainRow, type NotificationRow, type ScanRow } from '../../utils/db'
+import { fixtureHitDetail } from '../../utils/fixtures'
 import { imageSourcesFor } from '../../utils/image-url'
 
 export default defineEventHandler(async (event): Promise<HitDetailResponse> => {
   const domain = getRouterParam(event, 'domain')
   if (!domain) throw createError({ status: 400, statusText: 'domain required' })
+  if (process.env.NUXT_FIXTURES) return fixtureHitDetail(domain)
 
   const scan = await one<ScanRow>(`SELECT * FROM scans WHERE domain = $1`, [domain])
   if (!scan) throw createError({ status: 404, statusText: 'not found' })
@@ -38,7 +40,15 @@ export default defineEventHandler(async (event): Promise<HitDetailResponse> => {
     httpStatus: scan.http_status,
     hostingPlatform: scan.hosting_platform,
     hostingCdn: scan.hosting_cdn,
-    image: imageSourcesFor(scan.og_image, scan.screenshot_key, scan.og_image_key, scan.nsfw_label),
+    image: imageSourcesFor({
+      ogImage: scan.og_image,
+      screenshotKey: scan.screenshot_key,
+      ogImageKey: scan.og_image_key,
+      nsfwLabel: scan.nsfw_label,
+      altText: scan.alt_text,
+      captureQuality: scan.capture_quality,
+    }),
+    siteCategory: scan.site_category,
     redirectedTo: scan.redirected_to,
     firstSeenAt: seen?.first_seen_at ?? null,
     lastSeenAt: seen?.last_seen_at ?? null,

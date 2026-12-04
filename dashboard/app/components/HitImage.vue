@@ -17,12 +17,18 @@
  * `data-nsfw-revealed="true"` on the wrapper for that card only; the preference is not
  * persisted so navigating away re-hides. `suggestive` rows render normally per the
  * earlier design call.
+ *
+ * Alt text: the screenshot uses the classifier's `altText` when present, falling back to
+ * the caller's generic description. The og:image always uses the generic description,
+ * since the classifier's text describes the screenshot rather than the site's own image.
  */
 interface ImageSources {
   screenshotKey: string | null
   ogImageKey: string | null
   ogImageUrl: string | null
   nsfwLabel: 'safe' | 'suggestive' | 'nsfw' | null
+  altText: string | null
+  captureQuality: string | null
 }
 
 const props = defineProps<{
@@ -41,6 +47,7 @@ const hasScreenshot = computed(() => !!props.image.screenshotKey)
 const hasOg = computed(() => !!(props.image.ogImageKey || props.image.ogImageUrl))
 const hasAny = computed(() => hasScreenshot.value || hasOg.value)
 const isNsfw = computed(() => props.image.nsfwLabel === 'nsfw')
+const screenshotAlt = computed(() => props.image.altText || props.alt)
 
 const revealed = ref(false)
 function reveal(): void { revealed.value = true }
@@ -58,7 +65,7 @@ function reveal(): void { revealed.value = true }
       v-if="image.screenshotKey"
       provider="imagekit"
       :src="image.screenshotKey"
-      :alt="alt"
+      :alt="screenshotAlt"
       class="hit-image-source hit-image-screenshot"
       :width="W"
       :height="H"
