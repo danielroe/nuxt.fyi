@@ -1,6 +1,7 @@
 import { AtpAgent } from '@atproto/api'
 import { config } from '../config.ts'
 import { log } from '../log.ts'
+import { imagekitUrl, type PostImageInput, type PostImageSource } from './image.ts'
 
 let agent: AtpAgent | null = null
 let loginPromise: Promise<AtpAgent | null> | null = null
@@ -101,27 +102,43 @@ export async function uploadCardThumb(
   return undefined
 }
 
-export function imagekitUrl(filePath: string): string | null {
-  if (!config.imagekit.urlEndpoint) return null
-  return `${config.imagekit.urlEndpoint.replace(/\/$/, '')}${filePath}`
+/**
+ * Build the `ThumbSource[]` fallback chain for the image a post carries. The screenshot,
+ * when it is the chosen image, comes first, then the ImageKit og:image copy and the
+ * upstream og:image URL so a failed fetch still leaves the card with a thumb. Shared by
+ * the firehose-notify and reply paths.
+ */
+export function thumbSourcesForImage(
+  input: PostImageInput,
+  source: PostImageSource,
+): ThumbSource[] {
+  const sources: ThumbSource[] = []
+  const screenshotUrl = source === 'screenshot' && input.screenshotKey
+    ? imagekitUrl(input.screenshotKey)
+    : null
+  const ogImageKeyUrl = source !== 'none' && input.ogImageKey ? imagekitUrl(input.ogImageKey) : null
+  if (screenshotUrl) sources.push({ url: screenshotUrl, label: 'imagekit screenshot' })
+  if (ogImageKeyUrl) sources.push({ url: ogImageKeyUrl, label: 'imagekit og:image' })
+  if (source !== 'none' && input.ogImage) sources.push({ url: input.ogImage, label: 'upstream og:image' })
+  return sources
+}
+
+/** The Bluesky self-label for a scan's NSFW classification. */
+const SELF_LABEL: Record<'nsfw' | 'suggestive', string> = {
+  nsfw: 'porn',
+  suggestive: 'sexual',
 }
 
 /**
- * Build the `ThumbSource[]` fallback chain from the three image fields we record per
- * scan. Order is: ImageKit-hosted screenshot, ImageKit-hosted og:image copy, then the
- * upstream og:image URL as a last resort. Identical chain used by the firehose-notify
- * path and the reply path; only the input shape differs.
+ * `labels` value for a post record, taken from the scan's classification alone so a
+ * labelled post stays labelled whichever image it ends up carrying (or none).
  */
-export function thumbSourcesFromImages(
-  screenshotKey: string | null,
-  ogImageKey: string | null,
-  ogImage: string | null,
-): ThumbSource[] {
-  const sources: ThumbSource[] = []
-  const screenshotUrl = screenshotKey ? imagekitUrl(screenshotKey) : null
-  const ogImageKeyUrl = ogImageKey ? imagekitUrl(ogImageKey) : null
-  if (screenshotUrl) sources.push({ url: screenshotUrl, label: 'imagekit screenshot' })
-  if (ogImageKeyUrl) sources.push({ url: ogImageKeyUrl, label: 'imagekit og:image' })
-  if (ogImage) sources.push({ url: ogImage, label: 'upstream og:image' })
-  return sources
+export function nsfwSelfLabels(
+  label: 'safe' | 'suggestive' | 'nsfw' | null,
+): { $type: 'com.atproto.label.defs#selfLabels', values: Array<{ val: string }> } | null {
+  if (label !== 'nsfw' && label !== 'suggestive') return null
+  return {
+    $type: 'com.atproto.label.defs#selfLabels',
+    values: [{ val: SELF_LABEL[label] }],
+  }
 }

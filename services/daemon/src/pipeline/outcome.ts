@@ -8,8 +8,8 @@ export function parseSignals(raw: string): ScanOutcome['detection']['signals'] {
 
 /**
  * Rebuilds the notification shape from a persisted scan row. Notifications run in a
- * separate delivery from capture, so the row is the only shared state; the vision
- * fields aren't needed by any channel and stay null.
+ * separate delivery from capture, so the row is the only shared state; the vision result
+ * itself stays null, but the columns notifications read from are copied over.
  */
 export function outcomeFromScan(scan: ScanRow): ScanOutcome {
   return {
@@ -35,6 +35,7 @@ export function outcomeFromScan(scan: ScanRow): ScanOutcome {
     nsfwScore: scan.nsfw_score,
     nsfwCategories: scan.nsfw_categories,
     nsfwClassifiedAt: scan.nsfw_classified_at,
+    captureQuality: scan.capture_quality,
     vision: null,
     redirectedTo: scan.redirected_to,
     error: scan.error,

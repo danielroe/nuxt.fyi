@@ -66,6 +66,7 @@ const backTo = computed<RouteLocationRaw>(() => {
       <h1>
         <DomainText :domain="data.domain" />
         <span class="tag">{{ data.version ? `v${data.version}` : 'version ?' }}</span>
+        <span v-if="data.siteCategory" class="tag" title="site category">{{ data.siteCategory }}</span>
         <span v-if="data.rank" class="rank" :title="`Tranco popularity rank`">#{{ data.rank.toLocaleString() }}</span>
       </h1>
       <p v-if="data.title" class="muted">{{ data.title }}</p>

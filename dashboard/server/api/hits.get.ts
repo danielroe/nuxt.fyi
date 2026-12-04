@@ -3,6 +3,7 @@ import { defineEventHandler, getQuery } from 'nuxt/server'
 import type { HitsResponse, Signal } from '#shared/api'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 import { one, query, type ScanRow } from '../utils/db'
+import { fixtureHits } from '../utils/fixtures'
 import { imageSourcesFor } from '../utils/image-url'
 
 const PAGE_SIZE = 30
@@ -58,10 +59,11 @@ async function queryHits ({ page, version, sortKey, order, q }: HitsParams): Pro
 
   const [totalRow, rows] = await Promise.all([
     one<{ c: number }>(`SELECT COUNT(*) AS c FROM scans s WHERE ${where}`, params),
-    query<Pick<ScanRow, 'domain' | 'scanned_at' | 'nuxt_version' | 'confidence' | 'signals' | 'final_url' | 'title' | 'og_image' | 'screenshot_key' | 'og_image_key' | 'nsfw_label'> & { seen_count: number | null, tranco_rank_value: number | null }>(`
+    query<Pick<ScanRow, 'domain' | 'scanned_at' | 'nuxt_version' | 'confidence' | 'signals' | 'final_url' | 'title' | 'og_image' | 'screenshot_key' | 'og_image_key' | 'nsfw_label' | 'alt_text' | 'capture_quality' | 'site_category'> & { seen_count: number | null, tranco_rank_value: number | null }>(`
       SELECT s.domain, s.scanned_at, s.nuxt_version, s.confidence, s.signals,
              s.final_url, s.title, s.og_image,
              s.screenshot_key, s.og_image_key, s.nsfw_label,
+             s.alt_text, s.capture_quality, s.site_category,
              d.seen_count,
              COALESCE(tw.rank, ta.rank) AS tranco_rank_value
       FROM scans s
@@ -91,7 +93,15 @@ async function queryHits ({ page, version, sortKey, order, q }: HitsParams): Pro
       signals: (() => { try { return JSON.parse(r.signals) as Signal[] } catch { return [] } })(),
       finalUrl: r.final_url,
       title: r.title,
-      image: imageSourcesFor(r.og_image, r.screenshot_key, r.og_image_key, r.nsfw_label),
+      image: imageSourcesFor({
+        ogImage: r.og_image,
+        screenshotKey: r.screenshot_key,
+        ogImageKey: r.og_image_key,
+        nsfwLabel: r.nsfw_label,
+        altText: r.alt_text,
+        captureQuality: r.capture_quality,
+      }),
+      siteCategory: r.site_category,
       seenCount: r.seen_count,
       rank: r.tranco_rank_value,
     })),
@@ -106,6 +116,7 @@ const queryHitsCached = defineCachedFunction(queryHits, {
 })
 
 export default defineEventHandler((event): HitsResponse | Promise<HitsResponse> => {
+  if (process.env.NUXT_FIXTURES) return fixtureHits
   const eventQuery = getQuery(event)
   const page = Math.max(1, Number(eventQuery.page) || 1)
   const version = typeof eventQuery.version === 'string' ? eventQuery.version : null
