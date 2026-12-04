@@ -56,6 +56,7 @@ const realFetch = globalThis.fetch
 const net = { discord: 0, blueskyPosts: 0 }
 const failing = { discord: false, bluesky: false }
 let onDiscord: (() => void) | null = null
+let scannerGate: (() => Promise<void>) | null = null
 let pages: Record<string, { html: string, url?: string }> = {}
 
 function withUrl(response: Response, url: string): Response {
@@ -77,6 +78,7 @@ beforeEach(async () => {
   failing.discord = false
   failing.bluesky = false
   onDiscord = null
+  scannerGate = null
   pages = {}
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -95,6 +97,7 @@ beforeEach(async () => {
       return Response.json({ uri: `at://did:plc:testbot/app.bsky.feed.post/${net.blueskyPosts}`, cid: BSKY_CID })
     }
     if (url === 'https://scanner.test/capture') {
+      await scannerGate?.()
       return Response.json({
         imageKey: '/shots/site.jpg',
         imageUrl: 'https://ik.test/shots/site.jpg',
@@ -579,6 +582,36 @@ test('the inline publisher routes follow-up messages through the downstream publ
   assert.deepEqual(dropped, ['notify'])
   assert.equal(net.discord, 0)
   assert.equal(net.blueskyPosts, 0)
+})
+
+test('the inline publisher runs at most two captures at once', async () => {
+  const domains = ['cap-1', 'cap-2', 'cap-3', 'cap-4', 'cap-5'].map(d => `${d}.example`)
+  for (const domain of domains) await seedScan(domain, { scannedAt: Date.now() })
+  let inflight = 0
+  let peak = 0
+  scannerGate = async () => {
+    inflight++
+    peak = Math.max(peak, inflight)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    inflight--
+  }
+  const quiet: Publisher = { send: async () => {} }
+  const publish = createInlinePublisher({ downstream: () => quiet })
+
+  await Promise.all(domains.map(domain => publish.send('capture', { domain, finalUrl: `https://${domain}/`, candidateOgImage: null })))
+
+  assert.equal(peak, 2)
+  for (const domain of domains) assert.equal((await store.getScan(domain))?.screenshot_key, '/shots/site.jpg')
+})
+
+test('a detect that publishes a nested detect does not wait on its own slot', { timeout: 5000 }, async () => {
+  pages['https://nested-from.example/'] = { html: PLAIN_HTML, url: 'https://nested-to.example/' }
+  pages['https://nested-to.example/'] = { html: PLAIN_HTML }
+  const publish = createInlinePublisher({ concurrency: { detect: 1 } })
+
+  await publish.send('detect', { domain: 'nested-from.example', reason: 'firehose' })
+
+  assert.equal((await store.getScan('nested-to.example'))?.is_nuxt, 0)
 })
 
 test('duplicate detect delivery does not repeat the publish', async () => {
