@@ -24,17 +24,26 @@ interface DetectedState {
 }
 
 /**
- * The message a detection result hands off to: detection of the redirect destination, or
- * capture of a confirmed Nuxt hit. Null when there is nothing to hand off, including a
- * redirect to a skipped domain.
+ * A reply-triggered detection stays reply-triggered across a redirect, so the destination
+ * is held to the reply freshness window.
  */
 function nextHandoff(message: Messages['detect'], state: DetectedState, now: number): Handoff | null {
+  const via = message.via ?? []
   if (state.redirectedTo && state.redirectedTo !== message.domain) {
-    if (shouldSkipDomain(state.redirectedTo)) return null
-    return handoff('detect', { domain: state.redirectedTo, reason: 'redirect' }, now)
+    if (shouldSkipDomain(state.redirectedTo) || via.includes(state.redirectedTo)) return null
+    return handoff('detect', {
+      domain: state.redirectedTo,
+      reason: message.reason === 'reply' ? 'reply' : 'redirect',
+      via: [...via, message.domain],
+    }, now)
   }
   if (state.isNuxt && state.finalUrl) {
-    return handoff('capture', { domain: message.domain, finalUrl: state.finalUrl, candidateOgImage: state.ogImage }, now)
+    return handoff('capture', {
+      domain: message.domain,
+      finalUrl: state.finalUrl,
+      candidateOgImage: state.ogImage,
+      ...(via.length > 0 ? { via } : {}),
+    }, now)
   }
   return null
 }
@@ -43,13 +52,15 @@ function nextHandoff(message: Messages['detect'], state: DetectedState, now: num
  * Detection handler: runs the cheap HTML/probe/JS pipeline, persists the merged result,
  * and hands off either to a capture for a confirmed Nuxt hit or to the pending-reply
  * flusher when there is nothing to capture. A redirect to another registrable domain
- * publishes detection for the destination instead.
+ * publishes detection for the destination instead, carrying this domain in `via` so
+ * replies pending on it are sent with the destination's scan.
  *
  * The handoff is written to the outbox in the same transaction as the detection, so a
  * failed publish is retried by a redelivery that finds the scan fresh, or by the sweep.
  */
 export async function handleDetect(message: Messages['detect'], deps: PipelineDeps): Promise<void> {
   const { domain, reason } = message
+  const via = message.via ?? []
   const clock = deps.now ?? Date.now
   const now = clock()
 
@@ -65,11 +76,19 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
         redirectedTo: existing.redirected_to,
       }, at)
       const next = handoffAt(now)
-      // A republished handoff flushes once its own result lands. A redelivery can land
-      // after UTC midnight, so the previous day's key is checked too.
+      // Replies can be waiting on a reply-triggered detection or anywhere on a redirect
+      // chain, so those follow a cached redirect and flush from a reply-fresh scan. A
+      // republished handoff flushes once its own result lands.
+      const repliesWait = reason === 'reply' || via.length > 0
+      if (repliesWait && next?.topic === 'detect') {
+        await stageHandoff(next, now)
+        await publishHandoff(deps.publish, next, clock())
+        return
+      }
+      // A redelivery can land after UTC midnight, so the previous day's key is checked too.
       const pending = next && [next.idempotencyKey, handoffAt(now - DAY_MS)!.idempotencyKey]
       if (pending && await publishPendingHandoffs(deps.publish, pending, clock()) > 0) return
-      if (reason === 'reply') await flushPendingReplies(domain)
+      if (repliesWait && now - existing.scanned_at < config.replyFreshnessMs) await flushPendingReplies(domain, via)
       return
     }
   }
@@ -132,5 +151,5 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
   if (outcome.redirectedTo && outcome.redirectedTo !== domain) log.info(`[detect] ${domain} redirects to ${outcome.redirectedTo}; not following`)
   else if (outcome.error) log.debug(`[detect] ${domain} error: ${outcome.error}`)
   else log.debug(`[detect] ${domain} not Nuxt`)
-  await flushPendingReplies(domain)
+  await flushPendingReplies(domain, via)
 }

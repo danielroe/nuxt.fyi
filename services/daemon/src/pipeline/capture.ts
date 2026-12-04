@@ -6,8 +6,9 @@ import { flushPendingReplies } from './replies.ts'
 import type { Messages, PipelineDeps } from './types.ts'
 
 /**
- * Captures and persists the image columns for a domain, flushes pending replies, and
- * publishes a notification message. Notification runs after capture so the embeds can use the screenshot as a
+ * Captures and persists the image columns for a domain, flushes pending replies (for the
+ * domain and every domain in `via` that redirected to it), and publishes a notification
+ * message. Notification runs after capture so the embeds can use the screenshot as a
  * thumbnail. The notification is written to the outbox in the same transaction as the
  * capture.
  */
@@ -35,7 +36,7 @@ export async function handleCapture(message: Messages['capture'], deps: Pipeline
     return next
   })
 
-  await flushPendingReplies(message.domain)
+  await flushPendingReplies(message.domain, message.via)
 
   if (!notify) return
   log.debug(`[capture] ${message.domain} captured; publishing notifications`)

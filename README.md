@@ -146,7 +146,9 @@ queue topics:
 Every handler is idempotent under at-least-once delivery: the queue may redeliver,
 several deployments can overlap during a rollback, and duplicate messages are normal.
 Idempotency keys are per topic, domain and UTC day, and detection keys also carry the
-reason. The Bluesky interval is reserved in
+reason. A message that follows a redirect carries the domains it came through (`via`),
+which are part of its key, and replies pending on any of them are sent with the
+destination's scan. The Bluesky interval is reserved in
 Postgres (`meta.bluesky_next_post_at`) so the 15-minute gap holds across every consumer.
 
 The `detect` and `capture` handlers write the message they hand off (`capture`, a redirect
