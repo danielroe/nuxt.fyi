@@ -30,6 +30,13 @@ test('returns an empty string for a page with no text', () => {
   assert.equal(pageTextFromHtml('<html><body><div id="__nuxt"></div><script>1</script></body></html>'), '')
 })
 
+test('drops a script that runs to the end of a truncated response', () => {
+  assert.equal(
+    pageTextFromHtml('<body><p>Visible</p><script>window.payload = "example"'),
+    'Body text: Visible',
+  )
+})
+
 test('caps the result so a long body cannot exceed the limit', () => {
   const html = `<title>Long</title><body><p>${'word '.repeat(2000)}</p></body>`
   const text = pageTextFromHtml(html)

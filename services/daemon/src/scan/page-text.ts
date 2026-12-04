@@ -4,6 +4,7 @@ import { extractMeta } from './html.ts'
 export const MAX_PAGE_TEXT_LENGTH = 2000
 
 const NON_TEXT_ELEMENTS = /<(script|style|noscript|template|svg|head|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi
+const UNTERMINATED_RAW_TEXT = /<(?:script|style|title)\b[^>]*>[\s\S]*$/i
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
@@ -41,6 +42,7 @@ function bodyText(html: string): string {
   const text = html
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(NON_TEXT_ELEMENTS, ' ')
+    .replace(UNTERMINATED_RAW_TEXT, ' ')
     .replace(/<[^>]*>/g, ' ')
   return collapse(decodeEntities(text))
 }
