@@ -32,7 +32,8 @@
     "ingest-nuxt-versions": "node --env-file-if-exists=../../.env src/cli/ingest-nuxt-versions.ts",
     "backfill-images": "node --env-file-if-exists=../../.env src/cli/backfill-images.ts",
     "backfill-nsfw": "node --env-file-if-exists=../../.env src/cli/backfill-nsfw.ts",
-    "import-sqlite": "node --env-file-if-exists=../../.env src/cli/import-sqlite.ts"
+    "import-sqlite": "node --env-file-if-exists=../../.env src/cli/import-sqlite.ts",
+    "decode-entities": "node --env-file-if-exists=../../.env src/cli/decode-entities.ts"
   },
   "dependencies": {
     "@atproto/api": "^0.32.0",

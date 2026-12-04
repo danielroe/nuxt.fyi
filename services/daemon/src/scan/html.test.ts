@@ -22,6 +22,20 @@ function stubFetch(handler: (ua: string) => Response): Call[] {
 const NUXT_PAGE = `<html><head><meta name="generator" content="Nuxt 3.15.0"></head>
   <body><div id="__nuxt"></div><script id="__NUXT_DATA__">[]</script></body></html>`
 
+/** A 200 response whose `url` is the requested page, as a followed fetch would report. */
+function pageResponse(html: string, url = 'https://example.com/'): Response {
+  const res = new Response(html, { status: 200 })
+  Object.defineProperty(res, 'url', { value: url })
+  return res
+}
+
+const ENCODED_META_PAGE = `<html><head>
+  <title>Fallback &amp; page</title>
+  <meta property="og:title" content="Nieuws, Video &amp; Achtergronden uit de stad Utrecht">
+  <meta property="og:description" content="Caf&#233;s, cr&#xE8;me br&#251;l&#233;e &amp; more &hellip;">
+  <meta property="og:image" content="https://cdn.example/og.png?w=1200&amp;h=630">
+</head><body></body></html>`
+
 test('uses the polite profile and does not retry when the first pass is fine', async () => {
   const calls = stubFetch(() => new Response(NUXT_PAGE, { status: 200 }))
   const result = await scanHtml('https://example.com/')
@@ -42,6 +56,29 @@ test('retries as a browser when the polite pass is challenged', async () => {
   assert.equal(result.blockSignal, null)
   assert.equal(result.detection.isNuxt, true)
   assert.equal(result.detection.nuxtVersion, '3.15.0')
+})
+
+test('decodes entities in the title, description and og:image URL', async () => {
+  stubFetch(() => pageResponse(ENCODED_META_PAGE))
+  const result = await scanHtml('https://example.com/')
+
+  assert.equal(result.title, 'Nieuws, Video & Achtergronden uit de stad Utrecht')
+  assert.equal(result.description, 'Caf\u00E9s, cr\u00E8me br\u00FBl\u00E9e & more \u2026')
+  assert.equal(result.ogImage, 'https://cdn.example/og.png?w=1200&h=630')
+})
+
+test('decodes entities in the <title> fallback', async () => {
+  stubFetch(() => pageResponse('<html><head><title>Fish &amp; Chips &mdash; Home</title></head></html>'))
+  const result = await scanHtml('https://example.com/')
+
+  assert.equal(result.title, 'Fish & Chips \u2014 Home')
+})
+
+test('leaves unknown entities in a title as they are', async () => {
+  stubFetch(() => pageResponse('<html><head><title>Rock &roll; &amp; Roll</title></head></html>'))
+  const result = await scanHtml('https://example.com/')
+
+  assert.equal(result.title, 'Rock &roll; & Roll')
 })
 
 test('keeps the browser-pass block signal when both passes are refused', async () => {
