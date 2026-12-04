@@ -107,7 +107,7 @@ capture: what the image actually shows. "ok" when page content is visible and re
 
 category: the kind of site, one of portfolio, agency, ecommerce, saas, docs, blog, news, community, event, education, government, nonprofit, personal, other. Use "other" when the image does not make it obvious.
 
-altText: one plain sentence of at most 300 characters describing what is visible, suitable for an image alt attribute. No markdown, no surrounding quotes.`
+altText: one plain sentence of at most 300 characters describing what is visible, suitable for an image alt attribute. No markdown, no surrounding quotes. Describe the layout and the key visible elements rather than repeating long marketing copy. Start with the content itself: never open with "Screenshot of", "Open Graph image for", "A web page showing" or similar. For a "nsfw" or "suggestive" result keep the sentence neutral and non-graphic: say what the site is, for example "Landing page of an adult video site", without describing bodies or acts.`
 
 /**
  * Classifies a screenshot or og:image. Returns null when no usable classification could
@@ -207,7 +207,22 @@ function isOneOf<T extends string>(values: readonly T[], value: string): value i
  * an alt attribute.
  */
 export function normaliseAltText(value: string): string {
-  return collapseWhitespace(value).slice(0, MAX_ALT_TEXT_LENGTH).trim()
+  const collapsed = collapseWhitespace(value)
+  const stripped = stripAltPrefix(collapsed)
+  const result = stripped === collapsed ? stripped : stripped.charAt(0).toUpperCase() + stripped.slice(1)
+  return result.slice(0, MAX_ALT_TEXT_LENGTH).trim()
+}
+
+const ALT_PREFIX = /^(?:(?:a|an|the)\s+)?(?:(?:screenshot|screen shot|screen capture|screengrab|capture|open graph image|og image|social preview image|preview image|thumbnail|image|picture|photo|illustration)\b(?:\s*[:,-]|\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|taken from|with))|(?:web ?page|web ?site|website|site|page)\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|with)|(?:this|here)\s+(?:is|shows|depicts))\s+/i
+
+function stripAltPrefix(value: string): string {
+  let text = value
+  for (let pass = 0; pass < 4; pass++) {
+    const next = text.replace(ALT_PREFIX, '').trim()
+    if (next === text || !next) return next
+    text = next
+  }
+  return text
 }
 
 /**

@@ -73,6 +73,25 @@ test('normaliseAltText caps the result at 300 characters', () => {
   assert.equal(result.endsWith(' '), false)
 })
 
+test('normaliseAltText strips screenshot and open graph framing', () => {
+  assert.equal(
+    normaliseAltText('Screenshot of a pricing page with three plan cards.'),
+    'A pricing page with three plan cards.',
+  )
+  assert.equal(normaliseAltText('Open Graph image for a dark landing page.'), 'A dark landing page.')
+  assert.equal(normaliseAltText('A web page showing a logo and a Watch now button.'), 'A logo and a Watch now button.')
+  assert.equal(normaliseAltText('This is a screenshot of a blog post.'), 'A blog post.')
+  assert.equal(normaliseAltText('Screenshot: a 404 page.'), 'A 404 page.')
+})
+
+test('normaliseAltText capitalises the sentence a stripped prefix leaves behind', () => {
+  assert.equal(normaliseAltText('Screenshot of a logo on a black background.'), 'A logo on a black background.')
+  assert.equal(normaliseAltText('A photo fills the hero section.'), 'A photo fills the hero section.')
+  assert.equal(normaliseAltText('Image gallery with a three-column grid.'), 'Image gallery with a three-column grid.')
+  assert.equal(normaliseAltText('Page could not be found'), 'Page could not be found')
+  assert.equal(normaliseAltText(''), '')
+})
+
 test('normalisePageText collapses whitespace, strips control characters and caps the length', () => {
   assert.equal(normalisePageText('  Title: A\u0000 page\nBody  text '), 'Title: A page Body text')
   const long = normalisePageText('a'.repeat(MAX_PAGE_TEXT_LENGTH + 500))
@@ -149,7 +168,8 @@ test('analyseImageDetailed caps the page text it sends', async () => {
 test('analyseImageDetailed omits the page text block when there is none', async () => {
   const model = mockModel(JSON.stringify(validOutput))
   await analyseImageDetailed(model, IMAGE, 'image/jpeg', CONTEXT)
-  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', { ...CONTEXT, pageText: '  \n\u0000\t ' })
+  const prompt = JSON.stringify(model.doGenerateCalls.map(call => call.prompt))
   assert.doesNotMatch(prompt, /<<<PAGE TEXT/)
 })
 
