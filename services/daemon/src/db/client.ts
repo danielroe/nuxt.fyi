@@ -18,6 +18,20 @@ export interface Db {
   close(): Promise<void>
 }
 
+/**
+ * Postgres `text` cannot hold NUL, while scraped titles and the SQLite history can. Strips
+ * it from string parameters, including the arrays passed to `unnest`.
+ */
+export function withoutNul(params: unknown[]): unknown[] {
+  return params.map(value =>
+    typeof value === 'string'
+      ? value.replaceAll('\0', '')
+      : Array.isArray(value)
+        ? value.map(item => typeof item === 'string' ? item.replaceAll('\0', '') : item)
+        : value,
+  )
+}
+
 class PgDb implements Db {
   readonly #pool: Pool
   readonly #client: PoolClient | null
@@ -28,7 +42,7 @@ class PgDb implements Db {
   }
 
   async query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-    const result = await (this.#client ?? this.#pool).query(sql, params)
+    const result = await (this.#client ?? this.#pool).query(sql, withoutNul(params))
     return result.rows as T[]
   }
 

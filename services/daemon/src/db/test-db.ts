@@ -1,6 +1,6 @@
 import { PGlite, type Transaction } from '@electric-sql/pglite'
 import { migrate } from './migrate.ts'
-import type { Db } from './client.ts'
+import { withoutNul, type Db } from './client.ts'
 
 /** The bits of PGlite and its transaction handle that the adapter uses. */
 type Queryable = Pick<PGlite, 'query' | 'exec'>
@@ -15,7 +15,7 @@ class PgliteDb implements Db {
   }
 
   async query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-    const result = await this.#db.query<T>(sql, params as unknown[])
+    const result = await this.#db.query<T>(sql, withoutNul(params))
     return result.rows
   }
 

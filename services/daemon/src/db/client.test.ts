@@ -26,6 +26,21 @@ test('COUNT(*) comes back as a number, not a string', async () => {
   assert.equal(row!.c, 1)
 })
 
+test('NUL bytes are stripped from text parameters, including unnest arrays', async () => {
+  await db.query(
+    'INSERT INTO domains (domain, first_seen_at, last_seen_at) VALUES ($1, $2, $3)',
+    ['nul\0.example', 1, 1],
+  )
+  await db.query(
+    'INSERT INTO domains (domain, first_seen_at, last_seen_at) SELECT * FROM unnest($1::text[], $2::bigint[], $3::bigint[])',
+    [['nul-array\0.example'], [1], [1]],
+  )
+  const rows = await db.query<{ domain: string }>(
+    `SELECT domain FROM domains WHERE domain LIKE 'nul%' ORDER BY domain`,
+  )
+  assert.deepEqual(rows.map(r => r.domain), ['nul-array.example', 'nul.example'])
+})
+
 test('bigint columns come back as numbers', async () => {
   const written = 1_760_000_000_123
   await db.query(
