@@ -10,6 +10,7 @@ import {
   reserveBlueskySlot,
 } from '../store.ts'
 import type { ScanOutcome } from '../scan/index.ts'
+import { recordCompletion } from './completion.ts'
 import { outcomeFromScan } from './outcome.ts'
 import { RetryLater, type Messages, type PipelineDeps } from './types.ts'
 
@@ -71,19 +72,20 @@ async function postBluesky(domain: string, outcome: ScanOutcome, now: number): P
   return deliver('bluesky', domain, () => notifyBluesky(outcome))
 }
 
-/** Posts under a held claim, releasing it when the post throws or reports failure. */
 async function deliver(channel: string, domain: string, post: () => Promise<boolean>): Promise<ChannelResult> {
+  let posted = false
   try {
-    if (await post()) {
-      await markNotificationPosted(domain, channel)
-      log.success(`[${channel}] posted ${domain}`)
-      return 'posted'
-    }
-    log.warn(`[${channel}] ${domain} was not posted`)
+    posted = await post()
+    if (!posted) log.warn(`[${channel}] ${domain} was not posted`)
   }
   catch (err) {
     log.error(`[${channel}] failed to post ${domain}:`, (err as Error).message)
   }
-  await releaseNotificationClaim(domain, channel)
-  return 'failed'
+  if (!posted) {
+    await releaseNotificationClaim(domain, channel)
+    return 'failed'
+  }
+  await recordCompletion(`[${channel}] ${domain}`, () => markNotificationPosted(domain, channel))
+  log.success(`[${channel}] posted ${domain}`)
+  return 'posted'
 }

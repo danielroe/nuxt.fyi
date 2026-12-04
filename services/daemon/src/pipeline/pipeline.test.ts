@@ -314,6 +314,61 @@ test('notify skips Discord without a claim when no webhook is configured', async
   assert.equal(net.blueskyPosts, 1)
 })
 
+function withFailingWrites(fails: (sql: string, params: unknown[]) => boolean, times: number): () => void {
+  let remaining = times
+  const wrapped: Db = {
+    query: (sql, params = []) => {
+      if (remaining > 0 && fails(sql, params)) {
+        remaining--
+        return Promise.reject(new Error('connection lost'))
+      }
+      return db.query(sql, params)
+    },
+    one: (sql, params) => db.one(sql, params),
+    exec: sql => db.exec(sql),
+    transaction: fn => db.transaction(fn),
+    close: () => db.close(),
+  }
+  store.setDb(wrapped)
+  return () => store.setDb(db)
+}
+
+const marksDiscordPosted = (sql: string, params: unknown[]) => sql.includes('SET posted_at') && params[2] === 'discord'
+
+test('a confirmed post whose completion write fails once is still recorded', async () => {
+  await seedScan('mark-retry.example', { scannedAt: Date.now() })
+  const { publisher } = recordingPublisher()
+  const restore = withFailingWrites(marksDiscordPosted, 1)
+  try {
+    await handleNotify({ domain: 'mark-retry.example' }, { publish: publisher })
+  }
+  finally {
+    restore()
+  }
+  const row = await db.one<{ posted_at: number | null }>(
+    'SELECT posted_at FROM notifications WHERE domain = $1 AND channel = $2',
+    ['mark-retry.example', 'discord'],
+  )
+  assert.ok(row?.posted_at)
+  assert.equal(net.discord, 1)
+})
+
+test('a confirmed post is never sent again when its completion write keeps failing', async () => {
+  await seedScan('mark-lost.example', { scannedAt: Date.now() })
+  const { publisher } = recordingPublisher()
+  const restore = withFailingWrites(marksDiscordPosted, 10)
+  try {
+    await handleNotify({ domain: 'mark-lost.example' }, { publish: publisher })
+  }
+  finally {
+    restore()
+  }
+  assert.equal(await store.hasNotified('mark-lost.example', 'discord'), true)
+
+  await handleNotify({ domain: 'mark-lost.example' }, { publish: publisher })
+  assert.equal(net.discord, 1)
+})
+
 test('a failure reserving the Bluesky slot releases the Bluesky claim', async () => {
   await seedScan('slot-error.example', { scannedAt: Date.now() })
   await db.query(`INSERT INTO meta (key, value, updated_at) VALUES ('bluesky_next_post_at', 'not-a-number', 0)`)
