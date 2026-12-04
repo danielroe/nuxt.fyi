@@ -81,9 +81,16 @@ test('releasing a slot puts back the value it replaced, unless the row has moved
 })
 
 test('a claim alone does not consume the bluesky slot', async () => {
+  const slotRow = () => db.one<{ value: string, updated_at: number }>(
+    `SELECT value, updated_at FROM meta WHERE key = 'bluesky_next_post_at'`,
+  )
+  await store.reserveBlueskySlot(1_700_000_050_000, 60_000)
+  const before = await slotRow()
+  assert.ok(before)
+
   await store.claimNotification('slot-claim.example', 'bluesky')
-  const slot = await store.reserveBlueskySlot(1_700_000_100_000, 60_000)
-  assert.equal(slot.reserved, true)
+
+  assert.deepEqual(await slotRow(), before)
 })
 
 test('releasing a claim frees the domain for another attempt', async () => {

@@ -632,9 +632,10 @@ test('duplicate capture delivery keeps the same key and notifications post once'
     finalUrl: 'https://dup-capture.example/',
     candidateOgImage: null,
   }
+  const now = Date.now()
 
-  await handleCapture(message, { publish: publisher })
-  await handleCapture(message, { publish: publisher })
+  await handleCapture(message, { publish: publisher, now: () => now })
+  await handleCapture(message, { publish: publisher, now: () => now })
 
   assert.deepEqual(sent.map(s => s.topic), ['notify', 'notify'])
   assert.equal(sent[0]!.options!.idempotencyKey, sent[1]!.options!.idempotencyKey)
@@ -648,9 +649,10 @@ test('duplicate capture delivery keeps the same key and notifications post once'
 test('duplicate reply delivery records one request and reuses the detection key', async () => {
   const { publisher, sent } = recordingPublisher()
   const message = replyMessage('dup-reply.example', 'dup')
+  const now = Date.now()
 
-  await handleReply(message, { publish: publisher })
-  await handleReply(message, { publish: publisher })
+  await handleReply(message, { publish: publisher, now: () => now })
+  await handleReply(message, { publish: publisher, now: () => now })
 
   assert.deepEqual(sent.map(s => s.topic), ['detect', 'detect'])
   assert.equal(sent[0]!.options!.idempotencyKey, sent[1]!.options!.idempotencyKey)
