@@ -156,3 +156,19 @@ test('treats an old scan as not-recent and re-publishes detection', async () => 
   assert.equal((r.body as { status: string }).status, 'queued')
   assert.deepEqual(published[0]!.message, { domain: 'example.com', reason: 'submit' })
 })
+
+test('measures scan freshness from after the scan lookup', async () => {
+  const start = 1_800_000_000_000
+  let clock = start
+  const { config } = await import('./config.ts')
+  const { deps, published } = makeDeps({
+    now: () => clock,
+    getScan: async (domain) => {
+      clock += 5_000
+      return { ...EMPTY_SCAN, domain, scanned_at: start - config.rescanAfterMs + 1_000, is_nuxt: 1, confidence: 10, signals: '[]' }
+    },
+  })
+  const r = await decideSubmit('https://nuxt.com', deps)
+  assert.equal(r.body.ok && r.body.status, 'queued')
+  assert.equal(published.length, 1)
+})

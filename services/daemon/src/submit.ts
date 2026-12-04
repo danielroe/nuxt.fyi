@@ -57,8 +57,8 @@ export async function decideSubmit(input: unknown, deps: SubmitDeps): Promise<Su
 
   await deps.recordDomainSeen(domain)
 
-  const now = deps.now?.() ?? Date.now()
   const existing = await deps.getScan(domain)
+  const now = deps.now?.() ?? Date.now()
   if (existing && now - existing.scanned_at < config.rescanAfterMs) {
     return {
       status: 200,
