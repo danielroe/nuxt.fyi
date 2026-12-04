@@ -41,6 +41,27 @@ test('passes an image at exactly the bound through untouched', async () => {
   assert.equal(Buffer.compare(Buffer.from(result.bytes), Buffer.from(exact)), 0)
 })
 
+test('applies EXIF orientation before downscaling', async () => {
+  const right = { create: { width: 2000, height: 3000, channels: 3 as const, background: '#0040d4' } }
+  const tagged = await sharp({ create: { width: 4000, height: 3000, channels: 3, background: '#d40000' } })
+    .composite([{ input: await sharp(right).png().toBuffer(), left: 2000, top: 0 }])
+    .withMetadata({ orientation: 6 })
+    .jpeg()
+    .toBuffer()
+  assert.equal((await sharp(tagged).metadata()).orientation, 6)
+
+  const result = await boundImageSize(new Uint8Array(tagged), 'image/jpeg')
+  const { data, info } = await sharp(result.bytes).raw().toBuffer({ resolveWithObject: true })
+  assert.equal(info.width, 1536)
+  assert.equal(info.height, 2048)
+  const pixel = (x: number, y: number): number[] => {
+    const offset = (y * info.width + x) * info.channels
+    return Array.from(data.subarray(offset, offset + info.channels))
+  }
+  assert.ok(pixel(100, 100)[0]! > 150, `top should be red, got ${pixel(100, 100)}`)
+  assert.ok(pixel(100, 1900)[2]! > 150, `bottom should be blue, got ${pixel(100, 1900)}`)
+})
+
 test('passes bytes it cannot decode through unchanged', async () => {
   const junk = new Uint8Array([0x00, 0x01, 0x02, 0x03])
   const result = await boundImageSize(junk, 'image/jpeg')

@@ -28,6 +28,7 @@ export async function boundImageSize(bytes: Uint8Array, mediaType: string): Prom
   if (!width || !height || Math.max(width, height) <= MAX_IMAGE_EDGE) return { bytes, mediaType }
   try {
     const resized = await sharp(bytes)
+      .autoOrient()
       .resize({ width: MAX_IMAGE_EDGE, height: MAX_IMAGE_EDGE, fit: 'inside' })
       .jpeg({ quality: JPEG_QUALITY })
       .toBuffer()
