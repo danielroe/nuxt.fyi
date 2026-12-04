@@ -100,6 +100,10 @@ export async function getScan(domain: string): Promise<ScanRow | undefined> {
  * confidence, signals) are deliberately left alone so a `--screenshot-only` rescan can't
  * accidentally flip a previously confirmed Nuxt hit because the site has since changed.
  * Title is updated only when the new fetch returned one; existing titles aren't blanked.
+ *
+ * A fresh classification replaces the whole NSFW group: label, score, categories and
+ * timestamp describe one classification, so mixing a new label with an older model's
+ * score would misreport the row.
  */
 export async function recordRescanImage(input: {
   domain: string
@@ -112,6 +116,7 @@ export async function recordRescanImage(input: {
   nsfwScore: number | null
   nsfwCategories: string | null
   nsfwClassifiedAt: number | null
+  vision: VisionResult | null
   error: string | null
 }): Promise<void> {
   await getDb().query(`
@@ -123,11 +128,15 @@ export async function recordRescanImage(input: {
       screenshot_key = $5,
       og_image_key = $6,
       nsfw_label = COALESCE($7, nsfw_label),
-      nsfw_score = COALESCE($8, nsfw_score),
-      nsfw_categories = COALESCE($9, nsfw_categories),
-      nsfw_classified_at = COALESCE($10, nsfw_classified_at),
-      error = $11
-    WHERE domain = $12
+      nsfw_score = CASE WHEN $7 IS NOT NULL THEN $8 ELSE nsfw_score END,
+      nsfw_categories = CASE WHEN $7 IS NOT NULL THEN $9 ELSE nsfw_categories END,
+      nsfw_classified_at = CASE WHEN $7 IS NOT NULL THEN $10 ELSE nsfw_classified_at END,
+      alt_text = COALESCE($11, alt_text),
+      capture_quality = COALESCE($12, capture_quality),
+      site_category = COALESCE($13, site_category),
+      vision_model = COALESCE($14, vision_model),
+      error = $15
+    WHERE domain = $16
   `, [
     Date.now(),
     input.finalUrl,
@@ -139,6 +148,10 @@ export async function recordRescanImage(input: {
     input.nsfwScore,
     input.nsfwCategories,
     input.nsfwClassifiedAt,
+    input.vision?.altText ?? null,
+    input.vision?.capture ?? null,
+    input.vision?.category ?? null,
+    input.vision?.model ?? null,
     input.error,
     input.domain,
   ])

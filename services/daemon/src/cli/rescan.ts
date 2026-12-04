@@ -99,6 +99,7 @@ for (const domain of domains) {
         nsfwScore: out.nsfwScore,
         nsfwCategories: out.nsfwCategories,
         nsfwClassifiedAt: out.nsfwClassifiedAt,
+        vision: out.vision,
         error: out.error,
       })
       log.success(`[rescan] ${domain} image refreshed (og:${out.ogImage ? 'yes' : 'no'} ik-shot:${out.screenshotKey ? 'yes' : 'no'} ik-og:${out.ogImageKey ? 'yes' : 'no'} nsfw:${out.nsfwLabel ?? 'unknown'})`)

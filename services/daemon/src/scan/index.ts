@@ -382,6 +382,7 @@ export interface RecaptureOutcome {
   nsfwScore: number | null
   nsfwCategories: string | null
   nsfwClassifiedAt: number | null
+  vision: VisionResult | null
   finalUrl: string
   title: string | null
   description: string | null
@@ -407,6 +408,7 @@ export async function recaptureImage(domain: string): Promise<RecaptureOutcome> 
   let nsfwScore: number | null = null
   let nsfwCategories: string | null = null
   let nsfwClassifiedAt: number | null = null
+  let vision: VisionResult | null = null
   let error: string | null = null
 
   if (html.ogImage) {
@@ -417,6 +419,7 @@ export async function recaptureImage(domain: string): Promise<RecaptureOutcome> 
   const capture = await remoteCapture(html.finalUrl, domain)
   if (capture) {
     screenshotKey = capture.imageKey
+    if (capture.vision) vision = capture.vision
     if (capture.nsfw) {
       nsfwLabel = capture.nsfw.label
       nsfwScore = capture.nsfw.score
@@ -441,6 +444,7 @@ export async function recaptureImage(domain: string): Promise<RecaptureOutcome> 
     nsfwScore,
     nsfwCategories,
     nsfwClassifiedAt,
+    vision,
     finalUrl: html.finalUrl,
     title: html.title,
     description: html.description,

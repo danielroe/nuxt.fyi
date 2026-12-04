@@ -102,8 +102,7 @@ test('a changed state appends a new row', async () => {
   assert.equal((await store.lastVersionCheck('changed.example'))!.is_nuxt, 0)
 })
 
-test('recordDomainSeen counts repeat sightings', async () => {
-  await store.recordDomainSeen('seen.example')
+test('recordDomainSeen counts repeat sightings', async () => {  await store.recordDomainSeen('seen.example')
   await store.recordDomainSeen('seen.example')
   const row = await db.one<{ seen_count: number }>(
     'SELECT seen_count FROM domains WHERE domain = $1',
@@ -196,4 +195,111 @@ test('bootstrapObservations, replaceDerivedHistory and the history readers round
   assert.deepEqual(await store.listRecentEvents(['adopted', 'departed'], 5), [
     { domain: 'hist.example', at: 1000, kind: 'adopted', from_version: null, to_version: '4.0.0' },
   ])
+})
+
+test('recordRescanImage writes the vision columns and replaces the whole NSFW group', async () => {
+  await store.recordDetection({
+    domain: 'rescan.example',
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    confidence: 12,
+    signals: '[{"name":"html"}]',
+    finalUrl: 'https://rescan.example/',
+    title: 'Before',
+    ogImage: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+  await store.recordNsfwClassification({
+    domain: 'rescan.example',
+    nsfwLabel: 'suggestive',
+    nsfwScore: 0.66,
+    nsfwCategories: '{"Sexy":0.66}',
+    vision: null,
+  })
+
+  await store.recordRescanImage({
+    domain: 'rescan.example',
+    finalUrl: 'https://rescan.example/',
+    title: 'Rescanned',
+    ogImage: null,
+    screenshotKey: '/k/rescan.jpg',
+    ogImageKey: null,
+    nsfwLabel: 'safe',
+    nsfwScore: null,
+    nsfwCategories: '{"model":"gemini"}',
+    nsfwClassifiedAt: 4242,
+    vision: { model: 'gemini', safety: 'safe', capture: 'cookie-wall', category: 'blog', altText: 'A blog' },
+    error: null,
+  })
+
+  const row = await store.getScan('rescan.example')
+  assert.equal(row?.nsfw_label, 'safe')
+  assert.equal(row?.nsfw_score, null)
+  assert.equal(row?.nsfw_categories, '{"model":"gemini"}')
+  assert.equal(row?.nsfw_classified_at, 4242)
+  assert.equal(row?.alt_text, 'A blog')
+  assert.equal(row?.capture_quality, 'cookie-wall')
+  assert.equal(row?.site_category, 'blog')
+  assert.equal(row?.vision_model, 'gemini')
+  assert.equal(row?.title, 'Rescanned')
+  assert.equal(row?.is_nuxt, 1)
+  assert.equal(row?.confidence, 12)
+  assert.equal(row?.signals, '[{"name":"html"}]')
+})
+
+test('a rescan that could not classify leaves the existing classification alone', async () => {
+  await store.recordRescanImage({
+    domain: 'rescan.example',
+    finalUrl: 'https://rescan.example/',
+    title: null,
+    ogImage: null,
+    screenshotKey: null,
+    ogImageKey: null,
+    nsfwLabel: null,
+    nsfwScore: null,
+    nsfwCategories: null,
+    nsfwClassifiedAt: null,
+    vision: null,
+    error: 'screenshot: scanner unavailable',
+  })
+
+  const row = await store.getScan('rescan.example')
+  assert.equal(row?.nsfw_label, 'safe')
+  assert.equal(row?.nsfw_categories, '{"model":"gemini"}')
+  assert.equal(row?.nsfw_classified_at, 4242)
+  assert.equal(row?.alt_text, 'A blog')
+  assert.equal(row?.capture_quality, 'cookie-wall')
+  assert.equal(row?.site_category, 'blog')
+  assert.equal(row?.vision_model, 'gemini')
+  assert.equal(row?.title, 'Rescanned')
+  assert.equal(row?.error, 'screenshot: scanner unavailable')
+
+  await store.recordNsfwClassification({
+    domain: 'rescan.example',
+    nsfwLabel: 'suggestive',
+    nsfwScore: 0.66,
+    nsfwCategories: '{"Sexy":0.66}',
+    vision: null,
+  })
+  await store.recordRescanImage({
+    domain: 'rescan.example',
+    finalUrl: 'https://rescan.example/',
+    title: null,
+    ogImage: null,
+    screenshotKey: null,
+    ogImageKey: null,
+    nsfwLabel: null,
+    nsfwScore: null,
+    nsfwCategories: null,
+    nsfwClassifiedAt: null,
+    vision: null,
+    error: 'screenshot: scanner unavailable',
+  })
+  assert.equal((await store.getScan('rescan.example'))?.nsfw_score, 0.66)
 })
