@@ -87,10 +87,11 @@ Each capture is classified at capture time by a vision model called through
 [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), in the scanner
 (`services/scanner/src/vision.ts`). The model sees the screenshot and the page text read
 from the same page: the title, the meta description, the Open Graph title and description,
-and the first 2,000 characters of visible text. A site that only looks ordinary in the
-image, such as an age gate or a logo-only hero on an adult site, is labelled from what its
-text says. Each request returns four fields: how safe the page is, whether the capture
-actually shows the page, a coarse site category, and an alt-text description.
+and the visible page text. That text is capped at 2,000 characters, metadata included. A
+site that only looks ordinary in the image, such as an age gate or a logo-only hero on an
+adult site, is labelled from what its text says. Each request returns four fields: how safe
+the page is, whether the capture actually shows the page, a coarse site category, and an
+alt-text description.
 
 `safety` is one of three labels, and drives what the dashboard and notifications do with the
 image:
