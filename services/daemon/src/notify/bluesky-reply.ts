@@ -1,6 +1,7 @@
 import { RichText } from '@atproto/api'
 import { log } from '../log.ts'
-import { getAgent, thumbSourcesFromImages, uploadCardThumb } from './bluesky-client.ts'
+import { getAgent, nsfwSelfLabels, thumbSourcesForImage, uploadCardThumb } from './bluesky-client.ts'
+import { choosePostImage, type PostImageInput } from './image.ts'
 import type { ReplyRequestRow, ScanRow } from '../store.ts'
 
 /** Cap on external embed card title; clients truncate beyond this anyway. */
@@ -99,11 +100,12 @@ export async function replyWithScan(
   const rt = new RichText({ text })
   await rt.detectFacets(a)
 
+  const image = scan ? scanImageInput(scan) : null
   let thumb: unknown | undefined
-  if (scan?.is_nuxt) {
+  if (scan?.is_nuxt && image) {
     thumb = await uploadCardThumb(
       a,
-      thumbSourcesFromImages(scan.screenshot_key, scan.og_image_key, scan.og_image),
+      thumbSourcesForImage(image, choosePostImage(image, 'screenshot')),
       domain,
     )
   }
@@ -127,21 +129,10 @@ export async function replyWithScan(
   }
   if (rt.facets) post.facets = rt.facets
 
-  // NSFW self-labelling: only when we're attaching a screenshot. Bluesky scopes labels
-  // to the whole post, so labelling a thumb-less reply would be a lie.
-  if (scan?.is_nuxt && thumb) {
-    const labelValue = scan.nsfw_label === 'nsfw'
-      ? 'porn'
-      : scan.nsfw_label === 'suggestive'
-        ? 'sexual'
-        : null
-    if (labelValue) {
-      post.labels = {
-        $type: 'com.atproto.label.defs#selfLabels',
-        values: [{ val: labelValue }],
-      }
-    }
-  }
+  // Labels follow the scan's classification, so a reply carries one even when its card
+  // ends up with no thumb.
+  const labels = nsfwSelfLabels(scan?.nsfw_label ?? null)
+  if (labels) post.labels = labels
 
   try {
     await a.post(post as Parameters<typeof a.post>[0])
@@ -150,6 +141,19 @@ export async function replyWithScan(
   catch (err) {
     log.error(`[bluesky-reply] post failed for ${domain} -> ${target.postUri}: ${(err as Error).message}`)
     return false
+  }
+}
+
+/**
+ * Builds the `PostImageInput` for a stored scan row. The reply path works from the row
+ * rather than a `ScanOutcome`; the field names differ only in case.
+ */
+function scanImageInput(scan: ScanRow): PostImageInput {
+  return {
+    screenshotKey: scan.screenshot_key,
+    ogImageKey: scan.og_image_key,
+    ogImage: scan.og_image,
+    captureQuality: scan.capture_quality,
   }
 }
 

@@ -1,13 +1,14 @@
 import { config } from '../config.ts'
 import { log } from '../log.ts'
+import { choosePostImage, postImageUrl } from './image.ts'
 import type { ScanOutcome } from '../scan/index.ts'
 
 const IMAGE_FETCH_TIMEOUT_MS = 10_000
 
 /**
- * Fetches the ImageKit-hosted screenshot or og:image so we can attach it directly to the
- * Discord webhook. Used for NSFW posts where we want a `SPOILER_*` filename instead of
- * an auto-rendered `embed.image` URL; Discord only honours spoiler semantics on attached
+ * Fetches the image a post will carry so it can be attached directly to the Discord
+ * webhook. Used for NSFW posts where we want a `SPOILER_*` filename instead of an
+ * auto-rendered `embed.image` URL; Discord only honours spoiler semantics on attached
  * files, not on URL embeds.
  */
 async function fetchImageBytes(url: string): Promise<{ bytes: Uint8Array, type: string } | null> {
@@ -31,11 +32,6 @@ async function fetchImageBytes(url: string): Promise<{ bytes: Uint8Array, type: 
   finally { clearTimeout(timer) }
 }
 
-function imagekitUrl(filePath: string): string | null {
-  if (!config.imagekit.urlEndpoint) return null
-  return `${config.imagekit.urlEndpoint.replace(/\/$/, '')}${filePath}`
-}
-
 export async function notifyDiscord(outcome: ScanOutcome): Promise<boolean> {
   if (!config.discordWebhookUrl) {
     log.debug('[discord] no webhook configured, skipping')
@@ -43,7 +39,7 @@ export async function notifyDiscord(outcome: ScanOutcome): Promise<boolean> {
   }
   if (!outcome.detection.isNuxt) return false
 
-  const { domain, detection, finalUrl, title, ogImage, screenshotKey, ogImageKey, nsfwLabel } = outcome
+  const { domain, detection, finalUrl, title, nsfwLabel } = outcome
   const versionLabel = detection.nuxtVersion ? ` v${detection.nuxtVersion}` : ''
   const signalList = detection.signals.map(s => `\`${s.name}\``).join(', ') || '_none_'
   const isNsfw = nsfwLabel === 'nsfw'
@@ -73,13 +69,14 @@ export async function notifyDiscord(outcome: ScanOutcome): Promise<boolean> {
 
   const form = new FormData()
 
+  const imageUrl = postImageUrl(outcome, choosePostImage(outcome, isNsfw ? 'screenshot' : 'og-image'))
+
   if (isNsfw) {
     // Discord only honours spoiler semantics on attached files (`SPOILER_*` filename),
-    // not on URL-shaped `embed.image`. Fetch the ImageKit copy and attach it.
-    const sourceFilePath = screenshotKey || ogImageKey
-    const sourceUrl = sourceFilePath ? imagekitUrl(sourceFilePath) : null
-    if (sourceUrl) {
-      const img = await fetchImageBytes(sourceUrl)
+    // not on URL-shaped `embed.image`. Fetch the chosen image and attach it; if the fetch
+    // fails the post goes out with no image rather than an inline one.
+    if (imageUrl) {
+      const img = await fetchImageBytes(imageUrl)
       if (img) {
         const ext = img.type === 'image/png' ? 'png' : 'jpg'
         const blob = new Blob([Buffer.from(img.bytes)], { type: img.type })
@@ -88,17 +85,8 @@ export async function notifyDiscord(outcome: ScanOutcome): Promise<boolean> {
       }
     }
   }
-  else if (ogImageKey) {
-    // Prefer ImageKit URL when available; falls through to upstream og:image otherwise.
-    const url = imagekitUrl(ogImageKey)
-    if (url) embed.image = { url }
-  }
-  else if (screenshotKey) {
-    const url = imagekitUrl(screenshotKey)
-    if (url) embed.image = { url }
-  }
-  else if (ogImage) {
-    embed.image = { url: ogImage }
+  else if (imageUrl) {
+    embed.image = { url: imageUrl }
   }
 
   form.set('payload_json', JSON.stringify({ embeds: [embed] }))

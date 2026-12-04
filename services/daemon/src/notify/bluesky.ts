@@ -1,6 +1,7 @@
 import { RichText } from '@atproto/api'
 import { log } from '../log.ts'
-import { getAgent, thumbSourcesFromImages, uploadCardThumb } from './bluesky-client.ts'
+import { getAgent, nsfwSelfLabels, thumbSourcesForImage, uploadCardThumb } from './bluesky-client.ts'
+import { choosePostImage } from './image.ts'
 import type { ScanOutcome } from '../scan/index.ts'
 
 /** Title cap on external embed card; longer values are truncated by the client anyway. */
@@ -36,7 +37,7 @@ export async function notifyBluesky(outcome: ScanOutcome): Promise<boolean> {
   const link = outcome.finalUrl || `https://${outcome.domain}`
   const thumb = await uploadCardThumb(
     a,
-    thumbSourcesFromImages(outcome.screenshotKey, outcome.ogImageKey, outcome.ogImage),
+    thumbSourcesForImage(outcome, choosePostImage(outcome, 'screenshot')),
     outcome.domain,
   )
   const embed = {
@@ -56,21 +57,10 @@ export async function notifyBluesky(outcome: ScanOutcome): Promise<boolean> {
   }
   if (rt.facets) post.facets = rt.facets
 
-  // Self-label NSFW posts via Bluesky's standard moderation labels. Users opt in/out of
-  // seeing each label via their account preferences; we apply the label and let their
-  // client decide whether to blur, hide, or show. `nsfw` -> `porn` (Adult content);
-  // `suggestive` -> `sexual` (Sexually suggestive).
-  const labelValue = outcome.nsfwLabel === 'nsfw'
-    ? 'porn'
-    : outcome.nsfwLabel === 'suggestive'
-      ? 'sexual'
-      : null
-  if (labelValue) {
-    post.labels = {
-      $type: 'com.atproto.label.defs#selfLabels',
-      values: [{ val: labelValue }],
-    }
-  }
+  // The self-label is what hides the post from users who haven't opted into adult
+  // content, so it follows the scan's classification rather than the image attached.
+  const labels = nsfwSelfLabels(outcome.nsfwLabel)
+  if (labels) post.labels = labels
 
   try {
     await a.post(post as Parameters<typeof a.post>[0])

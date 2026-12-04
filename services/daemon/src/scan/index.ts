@@ -40,6 +40,9 @@ export interface ScanOutcome {
   nsfwScore: number | null
   nsfwCategories: string | null
   nsfwClassifiedAt: number | null
+  /** The vision model's verdict on the screenshot: `ok` when it shows the page, a wall
+   *  or failure state otherwise, `null` when the capture was never classified. */
+  captureQuality: string | null
   /** Structured screenshot reading from the scanner's vision model, when it ran. */
   vision: VisionResult | null
   /** Set when the HTML fetch followed a redirect to a different registrable domain. The
@@ -356,6 +359,7 @@ export async function scanDomain(domain: string): Promise<ScanOutcome> {
       nsfwScore: null,
       nsfwCategories: null,
       nsfwClassifiedAt: null,
+      captureQuality: null,
       vision: null,
     }
   }
@@ -369,6 +373,7 @@ export async function scanDomain(domain: string): Promise<ScanOutcome> {
     nsfwScore: captured.nsfwScore,
     nsfwCategories: captured.nsfwCategories,
     nsfwClassifiedAt: captured.nsfwClassifiedAt,
+    captureQuality: captured.vision?.capture ?? null,
     vision: captured.vision,
     error: detected.error ?? captured.error,
   }

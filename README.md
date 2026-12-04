@@ -102,9 +102,10 @@ image:
 Alongside it, `capture` records what the screenshot actually shows (`ok`, `cookie-wall`,
 `bot-challenge`, `error-page`, `blank`, `parked`, `login-wall`, `overlay`), `category` places
 the site in a coarse bucket, and the alt text describes the image in one sentence of at most
-300 characters. An image the provider refuses on safety grounds is stored as `nsfw` rather
-than left unclassified. Network failures, timeouts and unusable model output leave the row
-unclassified.
+300 characters. Notifications post the og:image instead of a screenshot whose `capture`
+isn't `ok`, or go out without an image when there isn't one. An image the provider refuses
+on safety grounds is stored as `nsfw` rather than left unclassified. Network failures,
+timeouts and unusable model output leave the row unclassified.
 
 The model is `VISION_MODEL` (default `google/gemini-3.5-flash-lite`) and is authenticated
 with `AI_GATEWAY_API_KEY` in the deployed scanner. Both only affect new captures: re-run the backfill with
