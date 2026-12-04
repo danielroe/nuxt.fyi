@@ -86,8 +86,11 @@ test('normaliseAltText strips screenshot and open graph framing', () => {
 
 test('normaliseAltText capitalises the sentence a stripped prefix leaves behind', () => {
   assert.equal(normaliseAltText('Screenshot of a logo on a black background.'), 'A logo on a black background.')
+  assert.equal(normaliseAltText('Screenshot with a cookie banner.'), 'A cookie banner.')
   assert.equal(normaliseAltText('A photo fills the hero section.'), 'A photo fills the hero section.')
+  assert.equal(normaliseAltText('A photo with a torn corner lies on a desk.'), 'A photo with a torn corner lies on a desk.')
   assert.equal(normaliseAltText('Image gallery with a three-column grid.'), 'Image gallery with a three-column grid.')
+  assert.equal(normaliseAltText('Image showing a red button.'), 'A red button.')
   assert.equal(normaliseAltText('Page could not be found'), 'Page could not be found')
   assert.equal(normaliseAltText(''), '')
 })

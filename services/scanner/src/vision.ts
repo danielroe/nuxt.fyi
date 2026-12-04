@@ -213,7 +213,7 @@ export function normaliseAltText(value: string): string {
   return result.slice(0, MAX_ALT_TEXT_LENGTH).trim()
 }
 
-const ALT_PREFIX = /^(?:(?:a|an|the)\s+)?(?:(?:screenshot|screen shot|screen capture|screengrab|capture|open graph image|og image|social preview image|preview image|thumbnail|image|picture|photo|illustration)\b(?:\s*[:,-]|\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|taken from|with))|(?:web ?page|web ?site|website|site|page)\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|with)|(?:this|here)\s+(?:is|shows|depicts))\s+/i
+const ALT_PREFIX = /^(?:(?:a|an|the)\s+)?(?:(?:screenshot|screen shot|screen capture|screengrab|capture|open graph image|og image|social preview image|preview image|thumbnail)\b(?:\s*[:,-]|\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|taken from|with))|(?:image|picture|photo|illustration)\b(?:\s*[:,-]|\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|taken from))|(?:web ?page|web ?site|website|site|page)\s+(?:of|for|showing|shows|displaying|displays|depicting|depicts|with)|(?:this|here)\s+(?:is|shows|depicts))\s+/i
 
 function stripAltPrefix(value: string): string {
   let text = value
