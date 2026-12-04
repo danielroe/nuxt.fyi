@@ -44,11 +44,24 @@ function hitsUrl(domain: string): string {
  *  - confirmed not Nuxt: text only ("As far as I can tell, `<domain>` isn't built with Nuxt"),
  *    link to `/hits/<domain>` in a card with no thumb.
  *  - scan error: text only ("Couldn't reach `<domain>` to check"), link to `/hits/<domain>`.
+ *
+ * With `redirectedFrom`, the text names the requested domain and where it redirects
+ * ("`<from>` redirects to `<domain>`, which is built with Nuxt v4.x"). A scan that is
+ * itself a redirect names its target.
  */
-function buildReplyBody(scan: ScanRow | null, domain: string): { text: string, link: string, title: string, description: string } {
+function buildReplyBody(scan: ScanRow | null, domain: string, redirectedFrom?: string): { text: string, link: string, title: string, description: string } {
+  const lead = redirectedFrom ? `${redirectedFrom} redirects to ${domain}, which` : null
+  if (scan?.redirected_to) {
+    return {
+      text: lead ? `${lead} redirects to ${scan.redirected_to}.` : `${domain} redirects to ${scan.redirected_to}.`,
+      link: hitsUrl(domain),
+      title: `${domain} on nuxt.fyi`,
+      description: `Redirects to ${scan.redirected_to}.`,
+    }
+  }
   if (!scan) {
     return {
-      text: `Couldn't reach ${domain} to check.`,
+      text: lead ? `${lead} I couldn't reach to check.` : `Couldn't reach ${domain} to check.`,
       link: hitsUrl(domain),
       title: `${domain} on nuxt.fyi`,
       description: 'Scan failed; no detection result recorded.',
@@ -56,7 +69,8 @@ function buildReplyBody(scan: ScanRow | null, domain: string): { text: string, l
   }
   if (scan.is_nuxt) {
     const version = scan.nuxt_version ? `v${scan.nuxt_version}` : ''
-    const text = version ? `${domain} is built with Nuxt ${version}.` : `${domain} is built with Nuxt.`
+    const subject = lead ? `${lead} is` : `${domain} is`
+    const text = version ? `${subject} built with Nuxt ${version}.` : `${subject} built with Nuxt.`
     return {
       text,
       link: hitsUrl(domain),
@@ -66,14 +80,14 @@ function buildReplyBody(scan: ScanRow | null, domain: string): { text: string, l
   }
   if (scan.error) {
     return {
-      text: `Couldn't reach ${domain} to check.`,
+      text: lead ? `${lead} I couldn't reach to check.` : `Couldn't reach ${domain} to check.`,
       link: hitsUrl(domain),
       title: `${domain} on nuxt.fyi`,
       description: scan.error,
     }
   }
   return {
-    text: `As far as I can tell, ${domain} isn't built with Nuxt.`,
+    text: lead ? `${lead} as far as I can tell isn't built with Nuxt.` : `As far as I can tell, ${domain} isn't built with Nuxt.`,
     link: hitsUrl(domain),
     title: `${domain} on nuxt.fyi`,
     description: 'No Nuxt signals detected.',
@@ -81,7 +95,8 @@ function buildReplyBody(scan: ScanRow | null, domain: string): { text: string, l
 }
 
 /**
- * Posts a reply to a single `ReplyTarget` with the scan result for `domain`. Returns
+ * Posts a reply to a single `ReplyTarget` with the scan result for `domain`, which the
+ * requested `redirectedFrom` domain redirects to when it is given. Returns
  * `true` iff the post landed; `false` (with a logged warning) on any failure mode so the
  * caller can decide whether to leave the row pending for a future retry. Bypasses the
  * Bluesky rate-limit gate used by firehose notifications: replies are user-initiated, not
@@ -91,11 +106,12 @@ export async function replyWithScan(
   target: ReplyTarget,
   domain: string,
   scan: ScanRow | null,
+  redirectedFrom?: string,
 ): Promise<boolean> {
   const a = await getAgent()
   if (!a) return false
 
-  const body = buildReplyBody(scan, domain)
+  const body = buildReplyBody(scan, domain, redirectedFrom)
   const text = truncate(body.text, POST_TEXT_MAX)
   const rt = new RichText({ text })
   await rt.detectFacets(a)

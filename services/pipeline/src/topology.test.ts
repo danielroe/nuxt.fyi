@@ -7,7 +7,10 @@ import { dirname } from 'node:path'
 interface Rewrite { source: string, destination: { service: string } }
 
 const root = new URL('../../../', import.meta.url)
-const vercel = JSON.parse(readFileSync(new URL('../../../vercel.json', import.meta.url), 'utf8')) as { rewrites: Rewrite[] }
+const vercel = JSON.parse(readFileSync(new URL('../../../vercel.json', import.meta.url), 'utf8')) as {
+  rewrites: Rewrite[]
+  crons: Array<{ path: string, schedule: string }>
+}
 
 function serviceFor(path: string): string | undefined {
   return vercel.rewrites.find(rule => new RegExp(`^${rule.source}$`).test(path))?.destination.service
@@ -39,6 +42,14 @@ test('the cron and diag routes reach the pipeline, everything else the dashboard
   assert.equal(serviceFor('/api/diagnostics'), 'dashboard')
   assert.equal(serviceFor('/queues/detect'), 'dashboard')
   assert.equal(serviceFor('/api/submit'), 'dashboard')
+})
+
+test('every cron reaches a pipeline route', () => {
+  assert.ok(vercel.crons.some(cron => cron.path === '/api/cron/outbox' && cron.schedule === '*/5 * * * *'))
+  for (const cron of vercel.crons) {
+    assert.equal(serviceFor(cron.path), 'pipeline', cron.path)
+    assert.ok(existsSync(new URL(`../routes${cron.path}.get.ts`, import.meta.url)), `${cron.path} has no route`)
+  }
 })
 
 test('every Dockerfile workspace stage copies every workspace manifest', () => {

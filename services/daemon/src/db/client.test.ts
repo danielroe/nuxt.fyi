@@ -85,7 +85,7 @@ test('the pg driver parses int8 as a number', () => {
 test('migrate is a no-op on a database that is already current', async () => {
   assert.deepEqual(await migrate(db), [])
   const versions = await db.query<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version')
-  assert.deepEqual(versions, [{ version: 1 }, { version: 2 }])
+  assert.deepEqual(versions, [{ version: 1 }, { version: 2 }, { version: 3 }])
 })
 
 test('a failed transaction leaves nothing behind', async () => {

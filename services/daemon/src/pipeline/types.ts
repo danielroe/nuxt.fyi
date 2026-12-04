@@ -1,8 +1,9 @@
 export type Topic = 'detect' | 'capture' | 'notify' | 'reply'
 
 export interface Messages {
-  detect: { domain: string, reason: 'firehose' | 'submit' | 'reply' | 'redirect' | 'rescan' }
-  capture: { domain: string, finalUrl: string, candidateOgImage: string | null }
+  /** `via` lists the domains that redirected here, in order, when the message follows a redirect. */
+  detect: { domain: string, reason: 'firehose' | 'submit' | 'reply' | 'redirect' | 'rescan', via?: string[] }
+  capture: { domain: string, finalUrl: string, candidateOgImage: string | null, via?: string[] }
   notify: { domain: string }
   reply: { postUri: string, postCid: string, rootUri: string, rootCid: string, authorDid: string, domain: string }
 }

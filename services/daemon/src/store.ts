@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { config } from './config.ts'
 import { createDb, type Db, type PooledDb } from './db/client.ts'
 import type { VisionResult } from './scan/remote.ts'
 
 let db: Db | null = null
+const currentTransaction = new AsyncLocalStorage<Db>()
 
 /** Injected once at boot (or by tests) so every store call shares one connection pool. */
 export function setDb(next: Db): void {
@@ -10,8 +12,19 @@ export function setDb(next: Db): void {
 }
 
 function getDb(): Db {
+  const tx = currentTransaction.getStore()
+  if (tx) return tx
   if (!db) throw new Error('database not initialised; call openStore() or setDb() first')
   return db
+}
+
+/**
+ * Runs `fn` in a single transaction. Every store call made while it runs joins that
+ * transaction, and a call made inside an open transaction joins the outer one.
+ */
+export async function withTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  if (currentTransaction.getStore()) return fn()
+  return getDb().transaction(tx => currentTransaction.run(tx, fn))
 }
 
 let opened: { url: string, db: PooledDb } | null = null
@@ -787,4 +800,77 @@ export async function hasReplied(postUri: string, domain: string): Promise<boole
     [postUri, domain],
   )
   return !!row?.replied_at
+}
+
+export interface OutboxRow {
+  id: number
+  topic: string
+  payload: string
+  idempotency_key: string
+  created_at: number
+  published_at: number | null
+  attempts: number
+  last_error: string | null
+}
+
+/**
+ * Records a message to publish. A row with the same key is kept and takes the new
+ * payload, so a handler that runs again for the same message adds no second row.
+ */
+export async function enqueueOutbox(input: { topic: string, payload: string, idempotencyKey: string }, now = Date.now()): Promise<void> {
+  await getDb().query(`
+    INSERT INTO outbox (topic, payload, idempotency_key, created_at) VALUES ($1, $2, $3, $4)
+    ON CONFLICT (idempotency_key) DO UPDATE SET topic = excluded.topic, payload = excluded.payload
+  `, [input.topic, input.payload, input.idempotencyKey, now])
+}
+
+export async function unpublishedOutbox(keys: string[]): Promise<OutboxRow[]> {
+  return getDb().query<OutboxRow>(
+    'SELECT * FROM outbox WHERE idempotency_key = ANY($1::text[]) AND published_at IS NULL ORDER BY id',
+    [keys],
+  )
+}
+
+export async function markOutboxPublished(key: string, now = Date.now()): Promise<void> {
+  await getDb().query(
+    'UPDATE outbox SET published_at = COALESCE(published_at, $2), attempts = attempts + 1 WHERE idempotency_key = $1',
+    [key, now],
+  )
+}
+
+export async function markOutboxFailed(key: string, error: string): Promise<void> {
+  await getDb().query(
+    'UPDATE outbox SET attempts = attempts + 1, last_error = $2 WHERE idempotency_key = $1',
+    [key, error],
+  )
+}
+
+/** Position of the last row a sweep has handled, in `(created_at, id)` order. */
+export interface OutboxCursor { createdAt: number, id: number }
+
+/**
+ * Locks up to `limit` unpublished rows created before `before` and after `cursor`, oldest
+ * first. Rows locked by another transaction are skipped, so concurrent sweeps take
+ * disjoint rows. Call inside `withTransaction`; the locks last until it ends.
+ */
+export async function lockDueOutbox(before: number, limit: number, cursor: OutboxCursor | null): Promise<OutboxRow[]> {
+  return getDb().query<OutboxRow>(`
+    SELECT * FROM outbox
+    WHERE published_at IS NULL AND created_at < $1
+      AND ($2::bigint IS NULL OR (created_at, id) > ($2::bigint, $3::bigint))
+    ORDER BY created_at, id
+    LIMIT $4
+    FOR UPDATE SKIP LOCKED
+  `, [before, cursor?.createdAt ?? null, cursor?.id ?? null, limit])
+}
+
+/** Deletes rows published before `before`. Returns how many went. */
+export async function pruneOutbox(before: number): Promise<number> {
+  const row = await getDb().one<{ c: number }>(`
+    WITH deleted AS (
+      DELETE FROM outbox WHERE published_at < $1 RETURNING 1
+    )
+    SELECT COUNT(*)::int AS c FROM deleted
+  `, [before])
+  return row?.c ?? 0
 }
