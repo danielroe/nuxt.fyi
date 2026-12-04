@@ -121,7 +121,9 @@ queue topics:
   a fresh scan. @-mention posts publish `reply`. It does no scanning itself.
 - `pipeline` (`services/pipeline/`): a Nitro v3 app whose routes are Vercel Queues push
   consumers (`detect`, `capture`, `notify`, `reply`) plus the daily ingest crons. Only
-  `/api/cron/*` is public, and those routes require `Authorization: Bearer $CRON_SECRET`.
+  `/api/cron/*` and `/api/diag` are public. The cron routes require
+  `Authorization: Bearer $CRON_SECRET`, and `/api/diag` (deployment, region and database
+  host) requires `Authorization: Bearer $SCANNER_TOKEN`.
   The handlers themselves live in `@nuxt-fyi/daemon/pipeline`.
 - `scanner` (`services/scanner/`, built from `Dockerfile.scanner`): Nitro v3 container
   Function that owns Playwright + the screenshot half of the ImageKit upload. No public

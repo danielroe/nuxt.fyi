@@ -37,6 +37,7 @@
   },
   "rewrites": [
     { "source": "/api/cron/(.*)", "destination": { "service": "pipeline" } },
+    { "source": "/api/diag", "destination": { "service": "pipeline" } },
     { "source": "/(.*)", "destination": { "service": "dashboard" } }
   ],
   "crons": [
