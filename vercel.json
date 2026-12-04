@@ -42,6 +42,7 @@
   ],
   "crons": [
     { "path": "/api/cron/tranco", "schedule": "0 3 * * *" },
-    { "path": "/api/cron/nuxt-versions", "schedule": "0 4 * * *" }
+    { "path": "/api/cron/nuxt-versions", "schedule": "0 4 * * *" },
+    { "path": "/api/cron/outbox", "schedule": "*/5 * * * *" }
   ]
 }

@@ -131,7 +131,8 @@ queue topics:
   upserts and its resume cursor, and publishes a `detect` message for every domain without
   a fresh scan. @-mention posts publish `reply`. It does no scanning itself.
 - `pipeline` (`services/pipeline/`): a Nitro v3 app whose routes are Vercel Queues push
-  consumers (`detect`, `capture`, `notify`, `reply`) plus the daily ingest crons. Only
+  consumers (`detect`, `capture`, `notify`, `reply`) plus the daily ingest crons and the
+  five-minute outbox sweep. Only
   `/api/cron/*` and `/api/diag` are public. The cron routes require
   `Authorization: Bearer $CRON_SECRET`, and `/api/diag` (deployment, region and database
   host) requires `Authorization: Bearer $SCANNER_TOKEN`.
@@ -147,6 +148,13 @@ several deployments can overlap during a rollback, and duplicate messages are no
 Idempotency keys are per topic, domain and UTC day, and detection keys also carry the
 reason. The Bluesky interval is reserved in
 Postgres (`meta.bluesky_next_post_at`) so the 15-minute gap holds across every consumer.
+
+The `detect` and `capture` handlers write the message they hand off (`capture`, a redirect
+`detect`, `notify`) to the `outbox` table in the same transaction as the scan it follows
+from, then publish it and mark it published. A publish that fails leaves the row behind:
+a redelivered `detect` that finds its scan fresh republishes it, and the
+`/api/cron/outbox` sweep publishes any row still unpublished after a minute, then deletes
+rows published more than a week ago.
 
 The whole topology is declared in the root `vercel.json`. Each queue route gets its own
 Function with a `queue/v2beta` trigger through Nitro's `vercel.functionRules`, with these

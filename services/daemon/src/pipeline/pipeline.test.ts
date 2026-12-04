@@ -17,6 +17,8 @@ const { handleDetect, handleCapture, handleNotify, handleReply, createInlinePubl
 const { FirehoseBatcher } = await import('../firehose-batcher.ts')
 const { publishFirehoseDetect, publishReplyTrigger } = await import('./firehose.ts')
 const { flushPendingReplies, tryImmediateReply } = await import('./replies.ts')
+const { sweepOutbox, OUTBOX_BATCH_SIZE, OUTBOX_MIN_AGE_MS, OUTBOX_RETENTION_MS } = await import('./outbox.ts')
+type OutboxRow = import('../store.ts').OutboxRow
 type Db = import('../db/client.ts').Db
 type Publisher = import('./index.ts').Publisher
 type Topic = import('./index.ts').Topic
@@ -73,6 +75,7 @@ before(async () => {
 
 beforeEach(async () => {
   await db.query(`DELETE FROM meta WHERE key = 'bluesky_next_post_at'`)
+  await db.query('DELETE FROM outbox')
   net.discord = 0
   net.blueskyPosts = 0
   failing.discord = false
@@ -720,4 +723,205 @@ test('the firehose flush publishes detection for exactly the stale domains', asy
     assert.equal(message.reason, 'firehose')
     assert.equal(entry.options!.idempotencyKey, idempotencyKey('detect', message, now))
   }
+})
+
+const failingPublisher: Publisher = { send: async () => { throw new Error('queue unavailable') } }
+
+async function outboxRow(key: string): Promise<OutboxRow | undefined> {
+  const rows = await db.query<OutboxRow>('SELECT * FROM outbox WHERE idempotency_key = $1', [key])
+  assert.ok(rows.length <= 1)
+  return rows[0]
+}
+
+test('a publish failure after the detection commit leaves an outbox row that the sweep publishes', async () => {
+  pages['https://outbox-detect.example/'] = { html: NUXT_HTML }
+  const now = Date.now()
+  const capture: Messages['capture'] = { domain: 'outbox-detect.example', finalUrl: 'https://outbox-detect.example/', candidateOgImage: null }
+  const key = idempotencyKey('capture', capture, now)
+
+  await assert.rejects(
+    handleDetect({ domain: 'outbox-detect.example', reason: 'firehose' }, { publish: failingPublisher, now: () => now }),
+    /queue unavailable/,
+  )
+
+  assert.equal((await store.getScan('outbox-detect.example'))?.is_nuxt, 1)
+  const row = await outboxRow(key)
+  assert.equal(row?.topic, 'capture')
+  assert.deepEqual(JSON.parse(row!.payload), capture)
+  assert.equal(row?.published_at, null)
+  assert.equal(row?.attempts, 1)
+  assert.equal(row?.last_error, 'queue unavailable')
+
+  const { publisher, sent } = recordingPublisher()
+  assert.deepEqual(await sweepOutbox(publisher, now + OUTBOX_MIN_AGE_MS - 1), { published: 0, failed: 0, pruned: 0 })
+  assert.equal(sent.length, 0)
+
+  assert.deepEqual(await sweepOutbox(publisher, now + OUTBOX_MIN_AGE_MS + 1), { published: 1, failed: 0, pruned: 0 })
+  assert.deepEqual(sent.map(s => [s.topic, s.message, s.options?.idempotencyKey]), [['capture', capture, key]])
+  assert.ok((await outboxRow(key))?.published_at)
+})
+
+test('a detect redelivered after a failed publish hands off from the existing outbox row', async () => {
+  pages['https://outbox-redeliver.example/'] = { html: NUXT_HTML }
+  pages['https://outbox-redirect.example/'] = { html: PLAIN_HTML, url: 'https://outbox-redirect-dest.example/' }
+  const now = Date.now()
+
+  for (const domain of ['outbox-redeliver.example', 'outbox-redirect.example']) {
+    const message: Messages['detect'] = { domain, reason: 'firehose' }
+    await assert.rejects(handleDetect(message, { publish: failingPublisher, now: () => now }), /queue unavailable/)
+
+    const { publisher, sent } = recordingPublisher()
+    await handleDetect(message, { publish: publisher, now: () => now })
+    await handleDetect(message, { publish: publisher, now: () => now })
+
+    assert.equal(sent.length, 1)
+    const key = sent[0]!.options!.idempotencyKey!
+    const row = await outboxRow(key)
+    assert.ok(row?.published_at)
+    assert.equal(row?.attempts, 2)
+  }
+  const topics = (await db.query<{ topic: string }>('SELECT topic FROM outbox ORDER BY id')).map(r => r.topic)
+  assert.deepEqual(topics, ['capture', 'detect'])
+})
+
+test('a capture redelivered after a failed notify publish reuses its outbox row', async () => {
+  await seedScan('outbox-capture.example', { scannedAt: Date.now() })
+  const message: Messages['capture'] = { domain: 'outbox-capture.example', finalUrl: 'https://outbox-capture.example/', candidateOgImage: null }
+  const now = Date.now()
+
+  await assert.rejects(handleCapture(message, { publish: failingPublisher, now: () => now }), /queue unavailable/)
+  const key = idempotencyKey('notify', { domain: 'outbox-capture.example' }, now)
+  assert.equal((await outboxRow(key))?.published_at, null)
+
+  const { publisher, sent } = recordingPublisher()
+  await handleCapture(message, { publish: publisher, now: () => now })
+
+  assert.deepEqual(sent.map(s => s.options?.idempotencyKey), [key])
+  assert.ok((await outboxRow(key))?.published_at)
+})
+
+async function stageDue(count: number, createdAt: number, prefix: string): Promise<string[]> {
+  const keys: string[] = []
+  for (let i = 0; i < count; i++) {
+    const key = `notify:${prefix}-${i}.example:2026-01-01`
+    await store.enqueueOutbox({ topic: 'notify', payload: JSON.stringify({ domain: `${prefix}-${i}.example` }), idempotencyKey: key }, createdAt + i)
+    keys.push(key)
+  }
+  return keys
+}
+
+test('concurrent sweeps publish each row once', async () => {
+  const keys = await stageDue(120, Date.now() - 10 * 60_000, 'sweep')
+  const counts = new Map<string, number>()
+  const slow: Publisher = {
+    async send(_topic, _message, options) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      counts.set(options!.idempotencyKey!, (counts.get(options!.idempotencyKey!) ?? 0) + 1)
+    },
+  }
+
+  const results = await Promise.all([sweepOutbox(slow), sweepOutbox(slow)])
+
+  assert.equal(results[0].published + results[1].published, 120)
+  assert.deepEqual([...counts.keys()].sort(), [...keys].sort())
+  assert.ok([...counts.values()].every(count => count === 1))
+  const left = await db.one<{ c: number }>('SELECT COUNT(*)::int AS c FROM outbox WHERE published_at IS NULL')
+  assert.equal(left?.c, 0)
+})
+
+test('a sweep publishes oldest first and stops at the first failed send', async () => {
+  const keys = await stageDue(3, Date.now() - 10 * 60_000, 'sweep-fail')
+  const seen: string[] = []
+  const flaky: Publisher = {
+    async send(_topic, _message, options) {
+      seen.push(options!.idempotencyKey!)
+      if (seen.length === 2) throw new Error('queue unavailable')
+    },
+  }
+
+  assert.deepEqual(await sweepOutbox(flaky), { published: 1, failed: 1, pruned: 0 })
+
+  assert.deepEqual(seen, keys.slice(0, 2))
+  assert.ok((await outboxRow(keys[0]!))?.published_at)
+  assert.deepEqual(
+    [await outboxRow(keys[1]!), await outboxRow(keys[2]!)].map(row => [row?.published_at, row?.attempts, row?.last_error]),
+    [[null, 1, 'queue unavailable'], [null, 0, null]],
+  )
+})
+
+test('a sweep prunes rows published more than a week ago', async () => {
+  const now = Date.now()
+  const [old, recent, stuck] = await stageDue(3, now - OUTBOX_RETENTION_MS - 60_000, 'prune')
+  await store.markOutboxPublished(old!, now - OUTBOX_RETENTION_MS - 1)
+  await store.markOutboxPublished(recent!, now - OUTBOX_RETENTION_MS + 60_000)
+  const { publisher, sent } = recordingPublisher()
+
+  assert.deepEqual(await sweepOutbox(publisher, now), { published: 1, failed: 0, pruned: 1 })
+
+  assert.deepEqual(sent.map(s => s.options?.idempotencyKey), [stuck])
+  assert.equal(await outboxRow(old!), undefined)
+  assert.ok(await outboxRow(recent!))
+  assert.ok((await outboxRow(stuck!))?.published_at)
+})
+
+test('a reply-triggered detect redelivered after a failed capture publish leaves the reply to the capture', async () => {
+  pages['https://outbox-reply.example/'] = { html: NUXT_HTML }
+  const pending = await pendingReply('outbox-reply.example', 'outbox-reply')
+  const message: Messages['detect'] = { domain: 'outbox-reply.example', reason: 'reply' }
+
+  await assert.rejects(handleDetect(message, { publish: failingPublisher }), /queue unavailable/)
+  const { publisher, sent } = recordingPublisher()
+  await handleDetect(message, { publish: publisher })
+
+  assert.deepEqual(sent.map(s => s.topic), ['capture'])
+  assert.equal(net.blueskyPosts, 0)
+
+  await handleCapture(sent[0]!.message as Messages['capture'], { publish: publisher })
+  assert.equal(net.blueskyPosts, 1)
+  assert.equal(await store.hasReplied(pending.postUri, 'outbox-reply.example'), true)
+})
+
+test('a detect redelivered after UTC midnight republishes the previous day\'s handoff', async () => {
+  pages['https://outbox-midnight.example/'] = { html: NUXT_HTML }
+  const pending = await pendingReply('outbox-midnight.example', 'outbox-midnight')
+  const message: Messages['detect'] = { domain: 'outbox-midnight.example', reason: 'reply' }
+  const beforeMidnight = new Date(new Date().toISOString().slice(0, 10)).getTime() - 30_000
+
+  await assert.rejects(handleDetect(message, { publish: failingPublisher, now: () => beforeMidnight }), /queue unavailable/)
+  const { publisher, sent } = recordingPublisher()
+  await handleDetect(message, { publish: publisher, now: () => beforeMidnight + 60_000 })
+
+  assert.deepEqual(sent.map(s => s.options?.idempotencyKey), [
+    idempotencyKey('capture', { domain: 'outbox-midnight.example', finalUrl: 'https://outbox-midnight.example/', candidateOgImage: null }, beforeMidnight),
+  ])
+  assert.equal(await store.hasReplied(pending.postUri, 'outbox-midnight.example'), false)
+})
+
+test('a sweep moves past a published row it could not mark instead of resending it', async () => {
+  const keys = await stageDue(OUTBOX_BATCH_SIZE + 5, Date.now() - 10 * 60_000, 'cursor')
+  let remaining = 1
+  const wrap = (inner: Db): Db => ({
+    query: (sql, params = []) => {
+      if (remaining > 0 && sql.includes('SET published_at')) {
+        remaining--
+        return Promise.reject(new Error('connection lost'))
+      }
+      return inner.query(sql, params)
+    },
+    one: (sql, params) => inner.one(sql, params),
+    exec: sql => inner.exec(sql),
+    transaction: fn => inner.transaction(tx => fn(wrap(tx))),
+    close: () => inner.close(),
+  })
+  const { publisher, sent } = recordingPublisher()
+  store.setDb(wrap(db))
+  try {
+    assert.deepEqual(await sweepOutbox(publisher), { published: keys.length, failed: 0, pruned: 0 })
+  }
+  finally {
+    store.setDb(db)
+  }
+
+  assert.deepEqual(sent.map(s => s.options?.idempotencyKey), keys)
+  assert.equal((await outboxRow(keys[0]!))?.published_at, null)
 })
