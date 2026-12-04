@@ -118,7 +118,8 @@ The model is `VISION_MODEL` (default `google/gemini-3.5-flash-lite`) and is auth
 with `AI_GATEWAY_API_KEY` in the deployed scanner. Both only affect new captures: re-run the backfill with
 `--reclassify` to relabel historical rows. The og:image backfill classifies through
 `/classify`, which accepts page text from the caller and downscales images whose longest
-edge is over 2,048px before the model call.
+edge is over 2,048px before the model call. An image that cannot be decoded is passed
+through unchanged.
 
 ## Architecture
 
