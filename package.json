@@ -25,6 +25,7 @@
     "dev:dashboard:prod": "pnpm --filter nuxt-fyi-dashboard dev:ui-only",
     "dev:dashboard:fixtures": "pnpm --filter nuxt-fyi-dashboard dev:fixtures",
     "dev:scanner": "pnpm --filter @nuxt-fyi/scanner dev",
+    "build:pipeline": "pnpm --filter @nuxt-fyi/pipeline build",
     "probe": "pnpm --filter @nuxt-fyi/daemon probe",
     "rescan": "pnpm --filter @nuxt-fyi/daemon rescan",
     "refresh-versions": "pnpm --filter @nuxt-fyi/daemon refresh-versions",

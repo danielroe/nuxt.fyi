@@ -117,7 +117,7 @@ export interface RecentResponse {
 export interface SubmitResult {
   ok: true
   domain?: string
-  status?: 'queued' | 'already-pending' | 'recently-scanned'
+  status?: 'queued' | 'recently-scanned'
   isNuxt?: boolean
   scannedAt?: number
   /** Present only in `NUXT_FIXTURES=1` mode. */

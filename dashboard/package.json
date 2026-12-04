@@ -16,6 +16,7 @@
     "test:types": "nuxt typecheck"
   },
   "dependencies": {
+    "@nuxt-fyi/daemon": "workspace:*",
     "@nuxt/image": "^2.2.0",
     "@vercel/functions": "^3.12.1",
     "defu": "^6.1.7",

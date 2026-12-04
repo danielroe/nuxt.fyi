@@ -45,7 +45,6 @@ function detailLink(domain: string): RouteLocationRaw {
 
 const STATUS_COPY: Record<NonNullable<SubmitResult['status']>, string> = {
   'queued': 'queued for scanning. Check back in a minute or two.',
-  'already-pending': 'already in the scan queue. Hang tight.',
   'recently-scanned': 'already scanned recently.',
 }
 </script>

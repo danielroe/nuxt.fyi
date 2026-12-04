@@ -13,3 +13,5 @@ dashboard/.nuxt
 dashboard/.output
 dashboard/.vercel
 services/scanner/.output
+services/pipeline/.vercel
+services/pipeline/.output

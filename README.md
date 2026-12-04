@@ -120,17 +120,35 @@ queue topics:
   upserts and its resume cursor, and publishes a `detect` message for every domain without
   a fresh scan. @-mention posts publish `reply`. It does no scanning itself.
 - `pipeline` (`services/pipeline/`): a Nitro v3 app whose routes are Vercel Queues push
-  consumers (`detect`, `capture`, `notify`, `reply`) plus the daily ingest crons. Private;
-  the handlers themselves live in `@nuxt-fyi/daemon/pipeline`.
-- `scanner` (`services/scanner/`): Nitro v3 container that owns Playwright + the
-  screenshot half of the ImageKit upload. No public ingress; the capture handler calls it
-  over HTTP with `SCANNER_TOKEN`.
+  consumers (`detect`, `capture`, `notify`, `reply`) plus the daily ingest crons. Only
+  `/api/cron/*` is public, and those routes require `Authorization: Bearer $CRON_SECRET`.
+  The handlers themselves live in `@nuxt-fyi/daemon/pipeline`.
+- `scanner` (`services/scanner/`, built from `Dockerfile.scanner`): Nitro v3 container
+  Function that owns Playwright + the screenshot half of the ImageKit upload. No public
+  ingress; the capture handler calls it over a service binding (`SCANNER_URL`) with
+  `SCANNER_TOKEN`.
 - `dashboard` (`dashboard/`): the public Nuxt app. `/api/submit` publishes `detect`.
 
 Every handler is idempotent under at-least-once delivery: the queue may redeliver,
 several deployments can overlap during a rollback, and duplicate messages are normal.
 Idempotency keys are per topic, domain and UTC day. The Bluesky interval is reserved in
 Postgres (`meta.bluesky_next_post_at`) so the 15-minute gap holds across every consumer.
+
+The whole topology is declared in the root `vercel.json`. Each queue route gets its own
+Function with a `queue/v2beta` trigger through Nitro's `vercel.functionRules`, with these
+limits (`services/pipeline/nitro.config.ts`):
+
+| topic | maxConcurrency | maxDeliveries |
+| --- | --- | --- |
+| detect | 8 | 10 |
+| capture | 2 | 10 |
+| notify | 1 | 200 |
+| reply | 2 | 10 |
+
+A handler that throws `RetryLater` is redelivered after the delay it asks for; any other
+error backs off exponentially from 5 seconds up to 5 minutes. Messages publish to the
+deployment that sent them, so a preview's dashboard feeds that preview's consumers. The
+firehose daemon only runs in production.
 
 Locally there is no queue: `pnpm dev` runs the firehose with an inline publisher, so the
 whole pipeline executes in one process against `DATABASE_URL`.
@@ -144,8 +162,10 @@ is still recorded + posted.
 Scans, domains, history and the notification ledger live in Postgres (Neon in production,
 reached through `DATABASE_URL`). The schema is versioned:
 
-- Numbered SQL files live in `services/daemon/src/db/migrations/`. The daemon applies any
-  pending ones at boot, and `pnpm db:migrate` does the same against `DATABASE_URL`.
+- Numbered SQL files live in `services/daemon/src/db/migrations/`. The pipeline service's
+  Vercel build applies any pending ones before it builds (skipped when `DATABASE_URL` is
+  unset), the firehose applies them at boot, and `pnpm db:migrate` does the same against
+  `DATABASE_URL`.
 - `pnpm import-sqlite /path/to/nuxt-fyi.db` copies an old SQLite database into
   `DATABASE_URL`. It is chunked and idempotent, skips `tranco_rank` (re-ingested), and
   prints per-table source and destination counts.

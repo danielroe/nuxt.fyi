@@ -1,24 +1,19 @@
+import { createVercelPublisher } from '@nuxt-fyi/daemon/queue'
+import { getScan, recordDomainSeen } from '@nuxt-fyi/daemon/store'
+import { decideSubmit, type SubmitDecision } from '@nuxt-fyi/daemon/submit'
 import { createError, defineEventHandler, getRequestIP, readBody } from 'nuxt/server'
 import type { SubmitResult } from '#shared/api'
+import { usePipelineStore } from '../utils/pipeline'
 import { rateLimit, sweep } from '../utils/rate-limit'
-
-// The daemon's wire shape mirrors `SubmitResult` but `ok` is genuinely boolean (we
-// branch on `ok === false` below) and an `error` field is carried for the 4xx/5xx
-// fan-out.
-interface DaemonResponse extends Omit<SubmitResult, 'ok'> {
-  ok: boolean
-  error?: string
-}
 
 interface SubmitBody { url?: unknown }
 
-const DAEMON_URL = process.env.DAEMON_SUBMIT_URL || `http://127.0.0.1:${process.env.DAEMON_SUBMIT_PORT || '3010'}`
-const DAEMON_TOKEN = process.env.DAEMON_SUBMIT_TOKEN || ''
+const publish = createVercelPublisher()
 const RATE_LIMIT = Number(process.env.SUBMIT_RATE_LIMIT || 5)
 const RATE_WINDOW_MS = Number(process.env.SUBMIT_RATE_WINDOW_MS || 60_000)
 // NUXT_UI_ONLY mode proxies every /api/** to the deployed dashboard via route rules,
 // so this handler isn't even reached in that mode. NUXT_FIXTURES stops short of the
-// daemon to keep offline UI work side-effect-free.
+// queue to keep offline UI work side-effect-free.
 const FIXTURES = !!process.env.NUXT_FIXTURES
 
 const buckets = new Map<string, { count: number, resetAt: number }>()
@@ -65,8 +60,8 @@ export default defineEventHandler(async (event): Promise<SubmitResult> => {
   if (!url) throw createError({ status: 400, statusText: 'Bad Request', message: 'missing url' })
   if (url.length > 512) throw createError({ status: 400, statusText: 'Bad Request', message: 'url too long' })
 
-  // Cheap pre-check so we can fail fast without paying the daemon round-trip on
-  // obviously-bad input. The daemon re-runs the full canonical/skip logic via tldts.
+  // Cheap pre-check so obviously-bad input fails fast. `decideSubmit` re-runs the full
+  // canonical/skip logic via tldts.
   const candidate = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`
   let parsed: URL
   try { parsed = new URL(candidate) }
@@ -75,47 +70,22 @@ export default defineEventHandler(async (event): Promise<SubmitResult> => {
     throw createError({ status: 400, statusText: 'Bad Request', message: 'only http(s) urls are supported' })
   }
 
-  if (!DAEMON_TOKEN) {
+  if (!usePipelineStore()) {
     throw createError({ status: 503, statusText: 'Service Unavailable', message: 'submit endpoint is not configured' })
   }
 
-  let daemonRes: Response
+  let decision: SubmitDecision
   try {
-    daemonRes = await fetch(`${DAEMON_URL}/submit`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'authorization': `Bearer ${DAEMON_TOKEN}`,
-      },
-      body: JSON.stringify({ url: candidate }),
-      // Daemon is local; if it's not responsive within 5s something's wrong and we want
-      // to surface that rather than hang the user's request.
-      signal: AbortSignal.timeout(5_000),
-    })
+    decision = await decideSubmit(candidate, { publish, getScan, recordDomainSeen })
   }
   catch (err) {
-    console.error('[submit] daemon unreachable', err)
-    throw createError({ status: 502, statusText: 'Bad Gateway', message: 'daemon unreachable' })
+    console.error('[submit] could not queue', err)
+    throw createError({ status: 502, statusText: 'Bad Gateway', message: 'could not queue the scan' })
   }
 
-  // Read the body once as text so we can log the raw response on failure. Parse it
-  // ourselves; the daemon always emits JSON, but if the body isn't JSON we want the raw
-  // text in the server log rather than silently swallowing it.
-  const rawBody = await daemonRes.text().catch(() => '')
-  let payload: DaemonResponse | null = null
-  try { payload = JSON.parse(rawBody) as DaemonResponse } catch { /* non-JSON */ }
-  if (!daemonRes.ok || !payload || !payload.ok) {
-    if (!daemonRes.ok || !payload) {
-      console.error('[submit] daemon error', {
-        url: `${DAEMON_URL}/submit`,
-        status: daemonRes.status,
-        statusText: daemonRes.statusText,
-        contentType: daemonRes.headers.get('content-type'),
-        body: rawBody.slice(0, 500),
-      })
-    }
-    const message = payload?.error || `daemon returned ${daemonRes.status}`
-    throw createError({ status: daemonRes.status >= 500 ? 502 : 400, statusText: 'Submit Failed', message })
+  const payload = decision.body
+  if (!payload.ok) {
+    throw createError({ status: decision.status, statusText: 'Submit Failed', message: payload.error })
   }
 
   return {

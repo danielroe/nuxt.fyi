@@ -1,0 +1,24 @@
+{
+  "name": "@nuxt-fyi/pipeline",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "nitro build",
+    "test": "node --test 'src/**/*.test.ts'",
+    "test:types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nuxt-fyi/daemon": "workspace:*",
+    "@vercel/oidc": "^5.0.1",
+    "@vercel/queue": "^0.11.1",
+    "nitro": "3.0.260903-beta"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3"
+  }
+}

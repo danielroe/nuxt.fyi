@@ -1,0 +1,59 @@
+# The scanner as a Vercel container Function. Built with the repository root as
+# context and listening on the port the platform assigns.
+
+FROM node:26-bookworm-slim AS workspace
+
+WORKDIR /repo
+
+# corepack is not shipped with Node 25+, so the pnpm version is installed explicitly.
+RUN npm install -g pnpm@12.15.0
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY services/daemon/package.json services/daemon/
+COPY services/scanner/package.json services/scanner/
+COPY dashboard/package.json dashboard/
+
+RUN pnpm fetch
+
+# --- scanner: install + build ---
+FROM workspace AS scanner-build
+
+ENV CI=true
+RUN pnpm install --filter @nuxt-fyi/scanner --frozen-lockfile --offline
+COPY services/scanner/ ./services/scanner/
+# Nitro v3 builds with Vite into .output/server/, bundling its own node_modules. The
+# resulting tree is fully self-contained.
+RUN pnpm --filter @nuxt-fyi/scanner build
+
+# --- runtime ---
+FROM node:26-bookworm-slim AS runtime
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV NODE_ENV=production
+ENV PORT=80
+ENV HOST=0.0.0.0
+ENV EXTENSION_DIR=/app/services/scanner/vendor/isdcac
+
+WORKDIR /app
+RUN npm install -g pnpm@12.15.0
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY services/scanner/package.json services/scanner/
+RUN pnpm install --filter @nuxt-fyi/scanner --prod --frozen-lockfile
+
+COPY services/scanner/scripts ./services/scanner/scripts
+
+# One apt cycle: Chromium runtime deps (via playwright), plus curl/unzip needed for the
+# extension fetch step.
+RUN cd services/scanner && node_modules/.bin/playwright install --no-shell --with-deps chromium \
+ && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+ && node scripts/fetch-extension.mjs \
+ && rm -rf /var/lib/apt/lists/*
+
+# The Nitro build output is a self-contained Node bundle. It is copied next to the
+# extension directory so `../vendor/isdcac` resolves from the runtime bundle.
+COPY --from=scanner-build /repo/services/scanner/.output ./services/scanner/.output
+
+WORKDIR /app/services/scanner
+EXPOSE 80
+CMD ["node", ".output/server/index.mjs"]

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["iad1"],
+  "services": {
+    "dashboard": {
+      "root": "dashboard/",
+      "framework": "nuxtjs",
+      "installCommand": "pnpm install --frozen-lockfile",
+      "buildCommand": "pnpm build"
+    },
+    "pipeline": {
+      "root": "services/pipeline/",
+      "framework": "nitro",
+      "installCommand": "pnpm install --frozen-lockfile",
+      "buildCommand": "if [ -n \"$DATABASE_URL\" ]; then pnpm --filter @nuxt-fyi/daemon db:migrate; fi && pnpm build",
+      "bindings": [
+        { "type": "service", "service": "scanner", "format": "url", "env": "SCANNER_URL" }
+      ]
+    },
+    "scanner": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "Dockerfile.scanner",
+      "functions": {
+        "Dockerfile.scanner": { "memory": 2048, "maxDuration": 300 }
+      }
+    }
+  },
+  "daemons": {
+    "firehose": {
+      "root": ".",
+      "entrypoint": "Dockerfile.firehose",
+      "instances": { "iad1": 1 },
+      "resources": { "requests": { "memory": "1Gi" } },
+      "terminationGracePeriodSeconds": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/api/cron/(.*)", "destination": { "service": "pipeline" } },
+    { "source": "/(.*)", "destination": { "service": "dashboard" } }
+  ],
+  "crons": [
+    { "path": "/api/cron/tranco", "schedule": "0 3 * * *" },
+    { "path": "/api/cron/nuxt-versions", "schedule": "0 4 * * *" }
+  ]
+}
