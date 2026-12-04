@@ -54,6 +54,7 @@ function recordingPublisher(): { publisher: Publisher, sent: Recorded[] } {
 const realFetch = globalThis.fetch
 const net = { discord: 0, blueskyPosts: 0 }
 const failing = { discord: false, bluesky: false }
+let onDiscord: (() => void) | null = null
 let pages: Record<string, { html: string, url?: string }> = {}
 
 function withUrl(response: Response, url: string): Response {
@@ -74,10 +75,12 @@ beforeEach(async () => {
   net.blueskyPosts = 0
   failing.discord = false
   failing.bluesky = false
+  onDiscord = null
   pages = {}
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url === 'https://discord.test/webhook') {
+      onDiscord?.()
       if (failing.discord) return new Response('unavailable', { status: 503 })
       net.discord++
       return new Response(null, { status: 204 })
@@ -367,6 +370,36 @@ test('a confirmed post is never sent again when its completion write keeps faili
 
   await handleNotify({ domain: 'mark-lost.example' }, { publish: publisher })
   assert.equal(net.discord, 1)
+})
+
+async function blueskySlot(): Promise<string | undefined> {
+  return (await db.one<{ value: string }>(`SELECT value FROM meta WHERE key = 'bluesky_next_post_at'`))?.value
+}
+
+test('the Bluesky slot is reserved from the time of the reservation', async () => {
+  await seedScan('slot-clock.example', { scannedAt: Date.now() })
+  const { publisher } = recordingPublisher()
+  let clock = 1_800_000_000_000
+  onDiscord = () => { clock += 60_000 }
+
+  await handleNotify({ domain: 'slot-clock.example' }, { publish: publisher, now: () => clock })
+
+  assert.equal(await blueskySlot(), String(1_800_000_000_000 + 60_000 + 900_000))
+})
+
+test('a failed Bluesky post hands the slot back for the next domain', async () => {
+  await seedScan('slot-failed.example', { scannedAt: Date.now() })
+  await seedScan('slot-after.example', { scannedAt: Date.now() })
+  const { publisher } = recordingPublisher()
+  const now = Date.now()
+
+  failing.bluesky = true
+  await assert.rejects(handleNotify({ domain: 'slot-failed.example' }, { publish: publisher, now: () => now }), /bluesky failed/)
+  assert.equal(await blueskySlot(), undefined)
+
+  failing.bluesky = false
+  await handleNotify({ domain: 'slot-after.example' }, { publish: publisher, now: () => now })
+  assert.equal(net.blueskyPosts, 1)
 })
 
 test('a failure reserving the Bluesky slot releases the Bluesky claim', async () => {

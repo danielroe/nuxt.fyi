@@ -6,6 +6,7 @@ import {
   claimNotification,
   getScan,
   markNotificationPosted,
+  releaseBlueskySlot,
   releaseNotificationClaim,
   reserveBlueskySlot,
 } from '../store.ts'
@@ -29,14 +30,14 @@ type ChannelResult = 'posted' | 'skipped' | 'failed'
  */
 export async function handleNotify(message: Messages['notify'], deps: PipelineDeps): Promise<void> {
   const { domain } = message
-  const now = deps.now?.() ?? Date.now()
+  const clock = deps.now ?? Date.now
   const scan = await getScan(domain)
   if (!scan || scan.is_nuxt !== 1) return
   const outcome = outcomeFromScan(scan)
 
   const failed: string[] = []
   if (await postDiscord(domain, outcome) === 'failed') failed.push('discord')
-  if (await postBluesky(domain, outcome, now) === 'failed') failed.push('bluesky')
+  if (await postBluesky(domain, outcome, clock) === 'failed') failed.push('bluesky')
   if (failed.length > 0) throw new Error(`notify ${domain}: ${failed.join(', ')} failed`)
 }
 
@@ -49,7 +50,7 @@ async function postDiscord(domain: string, outcome: ScanOutcome): Promise<Channe
   return deliver('discord', domain, () => notifyDiscord(outcome))
 }
 
-async function postBluesky(domain: string, outcome: ScanOutcome, now: number): Promise<ChannelResult> {
+async function postBluesky(domain: string, outcome: ScanOutcome, clock: () => number): Promise<ChannelResult> {
   if (!config.bluesky.identifier || !config.bluesky.appPassword) return 'skipped'
   if (!(await claimNotification(domain, 'bluesky'))) {
     log.debug(`[bluesky] ${domain} already claimed; skipping`)
@@ -57,7 +58,7 @@ async function postBluesky(domain: string, outcome: ScanOutcome, now: number): P
   }
   let slot: Awaited<ReturnType<typeof reserveBlueskySlot>>
   try {
-    slot = await reserveBlueskySlot(now, config.bluesky.minIntervalMs)
+    slot = await reserveBlueskySlot(clock(), config.bluesky.minIntervalMs)
   }
   catch (err) {
     await releaseNotificationClaim(domain, 'bluesky')
@@ -69,7 +70,13 @@ async function postBluesky(domain: string, outcome: ScanOutcome, now: number): P
     log.debug(`[bluesky] rate-limited, ${wait}s until next post; rescheduling ${domain}`)
     throw new RetryLater(wait)
   }
-  return deliver('bluesky', domain, () => notifyBluesky(outcome))
+  const result = await deliver('bluesky', domain, () => notifyBluesky(outcome))
+  if (result === 'failed') {
+    await releaseBlueskySlot(slot.slot).catch((err: unknown) => {
+      log.error(`[bluesky] could not release the slot after ${domain} failed:`, (err as Error).message)
+    })
+  }
+  return result
 }
 
 async function deliver(channel: string, domain: string, post: () => Promise<boolean>): Promise<ChannelResult> {

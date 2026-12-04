@@ -639,6 +639,12 @@ export async function releaseNotificationClaim(domain: string, channel: string):
   )
 }
 
+/** A reserved Bluesky slot: the value this caller wrote and the one it replaced. */
+export interface BlueskySlot {
+  value: string
+  previous: string | null
+}
+
 /**
  * Reserves the next account-wide Bluesky posting slot. The conditional upsert is the
  * whole decision: a row that isn't yet due makes the `UPDATE` match nothing, so exactly
@@ -647,23 +653,43 @@ export async function releaseNotificationClaim(domain: string, channel: string):
 export async function reserveBlueskySlot(
   now: number,
   intervalMs: number,
-): Promise<{ reserved: true } | { reserved: false, waitMs: number }> {
-  const row = await getDb().one<{ value: string }>(`
+): Promise<{ reserved: true, slot: BlueskySlot } | { reserved: false, waitMs: number }> {
+  const row = await getDb().one<{ value: string, previous: string | null }>(`
+    WITH prev AS (SELECT value FROM meta WHERE key = 'bluesky_next_post_at')
     INSERT INTO meta (key, value, updated_at)
     VALUES ('bluesky_next_post_at', $2, $3)
     ON CONFLICT (key) DO UPDATE SET
       value = excluded.value,
       updated_at = excluded.updated_at
     WHERE meta.value::bigint <= $1
-    RETURNING value
-  `, [now, now + intervalMs, now])
-  if (row) return { reserved: true }
+    RETURNING value, (SELECT value FROM prev) AS previous
+  `, [now, String(now + intervalMs), now])
+  if (row) return { reserved: true, slot: { value: row.value, previous: row.previous } }
   const current = await getDb().one<{ value: string }>(
     'SELECT value FROM meta WHERE key = $1',
     ['bluesky_next_post_at'],
   )
   const nextPostAt = current ? Number(current.value) : now
   return { reserved: false, waitMs: Math.max(0, nextPostAt - now) }
+}
+
+/**
+ * Hands back a slot whose post didn't go out, so the next domain doesn't wait a full
+ * interval. Only undoes this caller's reservation: a row someone else has since moved on
+ * is left alone.
+ */
+export async function releaseBlueskySlot(slot: BlueskySlot): Promise<void> {
+  if (slot.previous === null) {
+    await getDb().query(
+      `DELETE FROM meta WHERE key = 'bluesky_next_post_at' AND value = $1`,
+      [slot.value],
+    )
+    return
+  }
+  await getDb().query(
+    `UPDATE meta SET value = $1, updated_at = $2 WHERE key = 'bluesky_next_post_at' AND value = $3`,
+    [slot.previous, Date.now(), slot.value],
+  )
 }
 
 export interface ReplyRequestRow {

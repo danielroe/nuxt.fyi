@@ -56,15 +56,34 @@ test('posting stamps posted_at', async () => {
 test('the next bluesky slot is free until one is reserved', async () => {
   const now = 1_700_000_000_000
   const first = await store.reserveBlueskySlot(now, 60_000)
-  assert.deepEqual(first, { reserved: true })
+  assert.deepEqual(first, { reserved: true, slot: { value: String(now + 60_000), previous: null } })
   const second = await store.reserveBlueskySlot(now, 60_000)
   assert.deepEqual(second, { reserved: false, waitMs: 60_000 })
+})
+
+test('releasing a slot puts back the value it replaced, unless the row has moved on', async () => {
+  const now = 1_700_001_000_000
+  const slotValue = async () => (await db.one<{ value: string }>(`SELECT value FROM meta WHERE key = 'bluesky_next_post_at'`))?.value
+  await db.query(`UPDATE meta SET value = $1 WHERE key = 'bluesky_next_post_at'`, [String(now - 1)])
+
+  const mine = await store.reserveBlueskySlot(now, 60_000)
+  assert.ok(mine.reserved)
+  assert.equal(mine.slot.previous, String(now - 1))
+  await store.releaseBlueskySlot(mine.slot)
+  assert.equal(await slotValue(), String(now - 1))
+
+  const stale = await store.reserveBlueskySlot(now, 60_000)
+  assert.ok(stale.reserved)
+  await db.query(`UPDATE meta SET value = $1 WHERE key = 'bluesky_next_post_at'`, [String(now + 120_000)])
+  await store.releaseBlueskySlot(stale.slot)
+  assert.equal(await slotValue(), String(now + 120_000))
+  await db.query(`DELETE FROM meta WHERE key = 'bluesky_next_post_at'`)
 })
 
 test('a claim alone does not consume the bluesky slot', async () => {
   await store.claimNotification('slot-claim.example', 'bluesky')
   const slot = await store.reserveBlueskySlot(1_700_000_100_000, 60_000)
-  assert.deepEqual(slot, { reserved: true })
+  assert.equal(slot.reserved, true)
 })
 
 test('releasing a claim frees the domain for another attempt', async () => {
