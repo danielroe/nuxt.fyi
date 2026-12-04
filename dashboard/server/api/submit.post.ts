@@ -1,3 +1,4 @@
+import { createInlinePublisher } from '@nuxt-fyi/daemon/pipeline'
 import { createVercelPublisher } from '@nuxt-fyi/daemon/queue'
 import { getScan, recordDomainSeen } from '@nuxt-fyi/daemon/store'
 import { decideSubmit, type SubmitDecision } from '@nuxt-fyi/daemon/submit'
@@ -8,7 +9,8 @@ import { rateLimit, sweep } from '../utils/rate-limit'
 
 interface SubmitBody { url?: unknown }
 
-const publish = createVercelPublisher()
+// Without Vercel there is no queue, so local submissions run the pipeline in process.
+const publish = process.env.VERCEL ? createVercelPublisher() : createInlinePublisher()
 const RATE_LIMIT = Number(process.env.SUBMIT_RATE_LIMIT || 5)
 const RATE_WINDOW_MS = Number(process.env.SUBMIT_RATE_WINDOW_MS || 60_000)
 // NUXT_UI_ONLY mode proxies every /api/** to the deployed dashboard via route rules,
