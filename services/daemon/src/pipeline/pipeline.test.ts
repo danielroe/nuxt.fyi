@@ -15,7 +15,7 @@ const { createTestDb } = await import('../db/test-db.ts')
 const store = await import('../store.ts')
 const { handleDetect, handleCapture, handleNotify, handleReply, createInlinePublisher, idempotencyKey, RetryLater } = await import('./index.ts')
 const { FirehoseBatcher } = await import('../firehose-batcher.ts')
-const { publishFirehoseDetect } = await import('./firehose.ts')
+const { publishFirehoseDetect, publishReplyTrigger } = await import('./firehose.ts')
 const { flushPendingReplies, tryImmediateReply } = await import('./replies.ts')
 type Db = import('../db/client.ts').Db
 type Publisher = import('./index.ts').Publisher
@@ -648,6 +648,16 @@ test('idempotency keys are stable within a UTC day and differ across days and do
   const replyB = replyMessage('keys.example', 'b')
   assert.equal(idempotencyKey('reply', replyA, now), `reply:${replyA.postUri}:keys.example:2026-12-04`)
   assert.notEqual(idempotencyKey('reply', replyA, now), idempotencyKey('reply', replyB, now))
+})
+
+test('a mention whose publish fails is left as a pending reply', async () => {
+  const message = replyMessage('trigger-down.example', 'down')
+  const down: Publisher = { send: async () => { throw new Error('queue unavailable') } }
+
+  await assert.rejects(publishReplyTrigger(down, message, Date.now()), /queue unavailable/)
+
+  const pending = await store.pendingRepliesForDomain('trigger-down.example')
+  assert.deepEqual(pending.map(row => row.post_uri), [message.postUri])
 })
 
 test('the firehose flush publishes detection for exactly the stale domains', async () => {

@@ -9,6 +9,7 @@ interface CapturedRequest {
 
 const requests: CapturedRequest[] = []
 const realFetch = globalThis.fetch
+let failuresLeft = 0
 
 function fakeToken(id: string): string {
   const payload = Buffer.from(JSON.stringify({ exp: 4_000_000_000, id })).toString('base64url')
@@ -17,6 +18,7 @@ function fakeToken(id: string): string {
 
 beforeEach(() => {
   requests.length = 0
+  failuresLeft = 0
   delete process.env.VERCEL_OIDC_TOKEN_FILE
   delete process.env.NODE_ENV
   process.env.VERCEL_DEPLOYMENT_ID = 'dpl_test'
@@ -27,6 +29,10 @@ beforeEach(() => {
       headers: new Headers(init?.headers),
       body: typeof init?.body === 'string' ? init.body : new TextDecoder().decode(init?.body as Uint8Array),
     })
+    if (failuresLeft > 0) {
+      failuresLeft--
+      return Response.json({ error: 'unavailable' }, { status: 503 })
+    }
     return Response.json({ messageId: 'msg_1' })
   }) as typeof fetch
 })
@@ -77,4 +83,18 @@ test('honours a region override', async () => {
   })
 
   assert.equal(requests[0]!.url, 'https://sfo1.vercel-queue.com/api/v3/topic/reply')
+})
+
+test('retries a failed send with backoff before succeeding', async () => {
+  const publish = createVercelPublisher({ retryDelaysMs: [1, 1, 1] })
+  failuresLeft = 2
+  await publish.send('notify', { domain: 'retry.example' })
+  assert.equal(requests.length, 3)
+})
+
+test('gives up after three retries', async () => {
+  const publish = createVercelPublisher({ retryDelaysMs: [1, 1, 1] })
+  failuresLeft = 10
+  await assert.rejects(publish.send('notify', { domain: 'down.example' }))
+  assert.equal(requests.length, 4)
 })

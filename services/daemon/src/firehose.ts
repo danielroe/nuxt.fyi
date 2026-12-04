@@ -7,9 +7,9 @@ import { FirehoseBatcher } from './firehose-batcher.ts'
 import { getMeta } from './db/meta.ts'
 import { migrate } from './db/migrate.ts'
 import { openStore } from './store.ts'
-import { publishFirehoseDetect } from './pipeline/firehose.ts'
+import { publishFirehoseDetect, publishReplyTrigger } from './pipeline/firehose.ts'
 import { createInlinePublisher } from './pipeline/inline.ts'
-import { idempotencyKey, type Messages, type Publisher, type Topic } from './pipeline/index.ts'
+import type { Messages, Publisher, Topic } from './pipeline/index.ts'
 import { getSelfDid } from './notify/bluesky-client.ts'
 import { createVercelPublisher } from './queue/vercel.ts'
 
@@ -119,8 +119,7 @@ startJetstream({
         authorDid: trigger.post.authorDid,
         domain,
       }
-      const now = Date.now()
-      track(publisher.send('reply', message, { idempotencyKey: idempotencyKey('reply', message, now) }))
+      track(publishReplyTrigger(publisher, message, Date.now()))
     }
   },
 })
