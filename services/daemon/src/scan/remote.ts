@@ -1,3 +1,4 @@
+import type { SiteCategory } from '../categories.ts'
 import { config } from '../config.ts'
 import { log } from '../log.ts'
 
@@ -10,8 +11,6 @@ import { log } from '../log.ts'
  */
 
 export type CaptureQuality = 'ok' | 'cookie-wall' | 'bot-challenge' | 'error-page' | 'blank' | 'parked' | 'login-wall' | 'overlay'
-
-export type SiteCategory = 'portfolio' | 'agency' | 'ecommerce' | 'saas' | 'docs' | 'blog' | 'news' | 'community' | 'event' | 'education' | 'government' | 'nonprofit' | 'personal' | 'other'
 
 /** Structured reading of the captured screenshot, produced by the scanner's vision model. */
 export interface VisionResult {

@@ -1,6 +1,7 @@
 import { defineCachedFunction } from 'nitro/cache'
 import { defineEventHandler, getQuery } from 'nuxt/server'
 import type { HitsResponse, Signal } from '#shared/api'
+import { isSiteCategory, type SiteCategory } from '#shared/utils/categories'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 import { one, query, type ScanRow } from '../utils/db'
 import { fixtureHits } from '../utils/fixtures'
@@ -24,12 +25,13 @@ function escapeLike(s: string): string {
 interface HitsParams {
   page: number
   version: string | null
+  category: SiteCategory | null
   sortKey: string
   order: 'ASC' | 'DESC'
   q: string
 }
 
-async function queryHits ({ page, version, sortKey, order, q }: HitsParams): Promise<HitsResponse> {
+async function queryHits ({ page, version, category, sortKey, order, q }: HitsParams): Promise<HitsResponse> {
   const sortCol = SORTS[sortKey]!
   // Rank 1 = most popular, so the natural order is ascending; unranked rows go last.
   const isRank = sortKey === 'rank'
@@ -47,6 +49,11 @@ async function queryHits ({ page, version, sortKey, order, q }: HitsParams): Pro
       params.push(version)
       where += ` AND s.nuxt_version = $${params.length}`
     }
+  }
+
+  if (category) {
+    params.push(category)
+    where += ` AND s.site_category = $${params.length}`
   }
 
   if (q) {
@@ -111,13 +118,18 @@ async function queryHits ({ page, version, sortKey, order, q }: HitsParams): Pro
 const queryHitsCached = defineCachedFunction(queryHits, {
   swr: true,
   maxAge: 1,
-  getKey: ({ page, version, sortKey, order }) =>
-    `hits:${page}:${version ?? 'all'}:${sortKey}:${order.toLowerCase()}`,
+  getKey: ({ page, version, category, sortKey, order }) =>
+    `hits:${page}:${version ?? 'all'}:${category ?? 'all'}:${sortKey}:${order.toLowerCase()}`,
 })
 
 export default defineEventHandler((event): HitsResponse | Promise<HitsResponse> => {
-  if (process.env.NUXT_FIXTURES) return fixtureHits
   const eventQuery = getQuery(event)
+  const category = isSiteCategory(eventQuery.category) ? eventQuery.category : null
+  if (process.env.NUXT_FIXTURES) {
+    if (!category) return fixtureHits
+    const hits = fixtureHits.hits.filter(hit => hit.siteCategory === category)
+    return { ...fixtureHits, total: hits.length, pageCount: Math.min(1, hits.length), hits }
+  }
   const page = Math.max(1, Number(eventQuery.page) || 1)
   const version = typeof eventQuery.version === 'string' ? eventQuery.version : null
   const sortKey = typeof eventQuery.sort === 'string' && SORTS[eventQuery.sort] ? eventQuery.sort : 'scanned_at'
@@ -125,7 +137,7 @@ export default defineEventHandler((event): HitsResponse | Promise<HitsResponse> 
   const order = orderRaw === 'asc' ? 'ASC' : 'DESC'
   const q = sanitizeSearchTerm(eventQuery.q)
 
-  const params: HitsParams = { page, version, sortKey, order, q }
+  const params: HitsParams = { page, version, category, sortKey, order, q }
   // Filtered queries skip the cache: `q` is a user-supplied free-form string, so caching
   // it would let arbitrary requests mint unbounded cache entries.
   return q ? queryHits(params) : queryHitsCached(params)

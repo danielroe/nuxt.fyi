@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Spritpreis-Radar: Diesel &amp; Super 95 in Österreich</title>
+<meta name="description" content="Aktuelle und historische Spritpreise für Diesel und Super 95 in Österreich, täglich aktualisiert.">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Arial, sans-serif; background: #f6f7f9; color: #1f2933; }
+  header { padding: 20px 40px; background: #fff; border-bottom: 1px solid #e1e4e8; font-weight: 700; font-size: 18px; }
+  .cards { display: flex; gap: 20px; padding: 28px 40px; }
+  .card { flex: 1; background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; padding: 18px 22px; }
+  .card .label { font-size: 13px; color: #616e7c; }
+  .card .value { font-size: 34px; font-weight: 700; margin-top: 6px; }
+  .chart { margin: 0 40px; height: 380px; background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; position: relative; overflow: hidden; }
+  .line { position: absolute; left: 0; right: 0; top: 40%; height: 3px; background: #3b82f6; transform: rotate(-4deg); }
+  .line2 { position: absolute; left: 0; right: 0; top: 58%; height: 3px; background: #f59e0b; transform: rotate(-2deg); }
+  .controls { padding: 18px 40px; display: flex; gap: 12px; font-size: 14px; }
+  .controls span { background: #fff; border: 1px solid #cbd2d9; border-radius: 4px; padding: 6px 12px; }
+</style>
+</head>
+<body>
+<header>Spritpreis-Radar</header>
+<div class="cards">
+  <div class="card"><div class="label">Diesel, Ø Österreich</div><div class="value">1,589 €</div></div>
+  <div class="card"><div class="label">Super 95, Ø Österreich</div><div class="value">1,642 €</div></div>
+  <div class="card"><div class="label">Günstigstes Bundesland</div><div class="value">Burgenland</div></div>
+</div>
+<div class="controls"><span>Bundesland: alle</span><span>Zeitraum: 90 Tage</span><span>Kraftstoff: beide</span></div>
+<div class="chart"><div class="line"></div><div class="line2"></div></div>
+</body>
+</html>

@@ -8,11 +8,13 @@ import {
   normaliseAltText,
   normalisePageText,
   normaliseVision,
+  SITE_CATEGORIES,
   type RawVisionOutput,
   type VisionContext,
   type VisionResult,
 } from './vision.ts'
 import { MAX_PAGE_TEXT_LENGTH } from './page-text.ts'
+import { SITE_CATEGORIES as STORED_SITE_CATEGORIES } from '../../daemon/src/categories.ts'
 
 const CONTEXT: VisionContext = { url: 'https://example.com/pricing', domain: 'example.com', kind: 'screenshot' }
 const IMAGE = new Uint8Array([0xff, 0xd8, 0xff])
@@ -56,6 +58,19 @@ test('normaliseVision rejects values outside the enums', () => {
   assert.equal(normaliseVision({ ...validOutput, safety: 'maybe' }, 'test/model'), null)
   assert.equal(normaliseVision({ ...validOutput, capture: 'paywall' }, 'test/model'), null)
   assert.equal(normaliseVision({ ...validOutput, category: 'shop' }, 'test/model'), null)
+})
+
+test('the scanner and the daemon share one list of site categories', () => {
+  assert.deepEqual([...SITE_CATEGORIES], [...STORED_SITE_CATEGORIES])
+})
+
+test('the system prompt describes every site category', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', CONTEXT)
+  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  for (const category of SITE_CATEGORIES) {
+    assert.match(prompt, new RegExp(`- ${category}: `), category)
+  }
 })
 
 test('normaliseAltText collapses whitespace and strips control characters', () => {

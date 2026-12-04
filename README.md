@@ -105,7 +105,10 @@ image:
 
 Alongside it, `capture` records what the screenshot actually shows (`ok`, `cookie-wall`,
 `bot-challenge`, `error-page`, `blank`, `parked`, `login-wall`, `overlay`) and `category`
-places the site in a coarse bucket. Notifications post the og:image instead of a screenshot
+places the site in one of a fixed set of buckets (`services/daemon/src/categories.ts`), such
+as `ecommerce`, `games`, `government` or `other`. The category is returned as `siteCategory`
+by `/api/hits` and `/api/hits/:domain`, and `/api/hits?category=games` lists only that
+bucket. Notifications post the og:image instead of a screenshot
 whose `capture` isn't `ok`, or go out without an image when there isn't one. The alt text
 describes what is visible in one sentence of at most 300 characters, covering the layout
 and the key elements ahead of marketing copy. It never opens with "Screenshot of" or "Open
@@ -208,7 +211,7 @@ URL.
 
 ## Backfill scripts
 
-Two idempotent scripts on the daemon side, safe to re-run:
+Idempotent scripts on the daemon side, safe to re-run:
 
 ```bash
 # Rescan Nuxt-confirmed rows missing an ImageKit screenshot, or with an og:image URL
@@ -218,9 +221,14 @@ pnpm backfill-images --concurrency=2
 # Classify every row that has an image but no nsfw_label, through the scanner's
 # /classify endpoint. Add --reclassify after changing VISION_MODEL to relabel all rows.
 pnpm backfill-nsfw --concurrency=2
+
+# Re-categorise rows whose category is missing, `other`, or no longer in the list. The
+# live page is fetched for its text, and only site_category is written. Add --all after
+# changing the category list or prompt, and --after=<domain> to resume an interrupted run.
+pnpm backfill-categories --concurrency=2
 ```
 
-Both support `--limit=N` and `--dry-run`.
+All three support `--limit=N` and `--dry-run`.
 
 ## Admin CLI
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
+import { categoryLabel } from '#shared/utils/categories'
 import { fmtNumber } from '~/composables/format'
 
 definePageMeta({ name: 'hits-detail' })
@@ -66,7 +67,12 @@ const backTo = computed<RouteLocationRaw>(() => {
       <h1>
         <DomainText :domain="data.domain" />
         <span class="tag">{{ data.version ? `v${data.version}` : 'version ?' }}</span>
-        <span v-if="data.siteCategory" class="tag" title="site category">{{ data.siteCategory }}</span>
+        <NuxtLink
+          v-if="data.siteCategory"
+          :to="{ name: 'hits-list', params: {}, query: { category: data.siteCategory } }"
+          class="tag category"
+          :title="`more ${categoryLabel(data.siteCategory)} sites`"
+        ><span class="sr-only">category </span>{{ categoryLabel(data.siteCategory) }}</NuxtLink>
         <span v-if="data.rank" class="rank" :title="`Tranco popularity rank`">#{{ data.rank.toLocaleString() }}</span>
       </h1>
       <p v-if="data.title" class="muted">{{ data.title }}</p>
@@ -132,6 +138,8 @@ const backTo = computed<RouteLocationRaw>(() => {
 .back { display: inline-block; margin-bottom: 1rem; color: var(--muted); }
 .back:hover { color: var(--accent); }
 h1 { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.category { text-decoration: none; }
+.category:hover { text-decoration: underline; }
 .rank { color: #b9d; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.85rem; }
 .screenshot { border: 1px solid var(--border); margin: 1rem 0; overflow: hidden; }
 .screenshot-skeleton { aspect-ratio: 1280/800; }

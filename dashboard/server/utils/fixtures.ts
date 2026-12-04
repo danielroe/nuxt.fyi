@@ -122,7 +122,7 @@ export const fixtureHits: HitsResponse = {
         altText: 'A bakery homepage with a cookie-consent dialog covering the header and product photos.',
         captureQuality: 'cookie-wall',
       }),
-      siteCategory: 'shop',
+      siteCategory: 'food',
       seenCount: 6,
       rank: null,
     },
