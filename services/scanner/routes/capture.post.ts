@@ -67,7 +67,12 @@ export default defineHandler(async (event): Promise<CaptureResponse> => {
     const shot = await screenshot(body.url, body.domain, SCREENSHOT_BUDGET_MS)
     // Classify and upload in parallel: independent operations on the same buffer.
     const [vision, uploaded] = await Promise.all([
-      analyseImage(shot.bytes, 'image/jpeg', { url: body.url, domain: body.domain, kind: 'screenshot' }),
+      analyseImage(shot.bytes, 'image/jpeg', {
+        url: body.url,
+        domain: body.domain,
+        kind: 'screenshot',
+        pageText: shot.pageText,
+      }),
       uploadScreenshot(body.domain, shot.bytes, {
         urlEndpoint: IMAGEKIT_URL_ENDPOINT,
         privateKey: IMAGEKIT_PRIVATE_KEY,

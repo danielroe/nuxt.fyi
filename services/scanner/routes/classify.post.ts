@@ -2,6 +2,7 @@ import { defineHandler } from 'nitro'
 import { readBody } from 'nitro/h3'
 import { consola } from 'consola'
 import { isAuthorised, scannerToken } from '../src/auth.ts'
+import { boundImageSize } from '../src/image.ts'
 import { analyseImage, legacyNsfw, type LegacyNsfw, type VisionContext, type VisionResult } from '../src/vision.ts'
 
 const log = consola.withTag('classify')
@@ -13,6 +14,8 @@ interface ClassifyBody {
   /** Domain the image belongs to. Defaults to the URL's hostname. */
   domain?: string
   kind?: VisionContext['kind']
+  /** Title, description and leading body text of the page the image came from, when known. */
+  pageText?: string
 }
 
 interface ClassifyResponse {
@@ -68,10 +71,12 @@ export default defineHandler(async (event): Promise<ClassifyResponse> => {
       return { nsfw: null, vision: null, bytes: buf.byteLength, error: 'image too large' }
     }
     const mediaType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
-    const vision = await analyseImage(buf, mediaType, {
+    const image = await boundImageSize(buf, mediaType)
+    const vision = await analyseImage(image.bytes, image.mediaType, {
       url: body.url,
       domain: body.domain || hostnameOf(body.url),
       kind: body.kind === 'screenshot' ? 'screenshot' : 'og-image',
+      pageText: typeof body.pageText === 'string' ? body.pageText : undefined,
     })
     return {
       nsfw: legacyNsfw(vision),

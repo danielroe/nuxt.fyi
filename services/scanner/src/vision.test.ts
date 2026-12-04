@@ -6,11 +6,13 @@ import {
   analyseImageDetailed,
   legacyNsfw,
   normaliseAltText,
+  normalisePageText,
   normaliseVision,
   type RawVisionOutput,
   type VisionContext,
   type VisionResult,
 } from './vision.ts'
+import { MAX_PAGE_TEXT_LENGTH } from './page-text.ts'
 
 const CONTEXT: VisionContext = { url: 'https://example.com/pricing', domain: 'example.com', kind: 'screenshot' }
 const IMAGE = new Uint8Array([0xff, 0xd8, 0xff])
@@ -71,6 +73,34 @@ test('normaliseAltText caps the result at 300 characters', () => {
   assert.equal(result.endsWith(' '), false)
 })
 
+test('normaliseAltText strips screenshot and open graph framing', () => {
+  assert.equal(
+    normaliseAltText('Screenshot of a pricing page with three plan cards.'),
+    'A pricing page with three plan cards.',
+  )
+  assert.equal(normaliseAltText('Open Graph image for a dark landing page.'), 'A dark landing page.')
+  assert.equal(normaliseAltText('A web page showing a logo and a Watch now button.'), 'A logo and a Watch now button.')
+  assert.equal(normaliseAltText('This is a screenshot of a blog post.'), 'A blog post.')
+  assert.equal(normaliseAltText('Screenshot: a 404 page.'), 'A 404 page.')
+})
+
+test('normaliseAltText capitalises the sentence a stripped prefix leaves behind', () => {
+  assert.equal(normaliseAltText('Screenshot of a logo on a black background.'), 'A logo on a black background.')
+  assert.equal(normaliseAltText('Screenshot with a cookie banner.'), 'A cookie banner.')
+  assert.equal(normaliseAltText('A photo fills the hero section.'), 'A photo fills the hero section.')
+  assert.equal(normaliseAltText('A photo with a torn corner lies on a desk.'), 'A photo with a torn corner lies on a desk.')
+  assert.equal(normaliseAltText('Image gallery with a three-column grid.'), 'Image gallery with a three-column grid.')
+  assert.equal(normaliseAltText('Image showing a red button.'), 'A red button.')
+  assert.equal(normaliseAltText('Page could not be found'), 'Page could not be found')
+  assert.equal(normaliseAltText(''), '')
+})
+
+test('normalisePageText collapses whitespace, strips control characters and caps the length', () => {
+  assert.equal(normalisePageText('  Title: A\u0000 page\nBody  text '), 'Title: A page Body text')
+  const long = normalisePageText('a'.repeat(MAX_PAGE_TEXT_LENGTH + 500))
+  assert.equal(long.length, MAX_PAGE_TEXT_LENGTH)
+})
+
 test('legacyNsfw derives the flat nsfw field from a vision result', () => {
   const vision: VisionResult = {
     model: 'test/mock-vision',
@@ -113,6 +143,37 @@ test('analyseImageDetailed describes the image kind and forwards its media type'
   const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
   assert.match(prompt, /og:image that page declares/)
   assert.match(prompt, /"mediaType":"image\/png"/)
+})
+
+test('analyseImageDetailed delimits page text in the user message', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', {
+    ...CONTEXT,
+    pageText: 'Title: Midnight Velvet\nBody text: Are you 18 or older? Enter Leave',
+  })
+  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  assert.match(prompt, /<<<PAGE TEXT/)
+  assert.match(prompt, /Are you 18 or older\? Enter Leave/)
+  assert.match(prompt, /PAGE TEXT>>>/)
+})
+
+test('analyseImageDetailed caps the page text it sends', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', {
+    ...CONTEXT,
+    pageText: `${'a'.repeat(MAX_PAGE_TEXT_LENGTH)}SENTINEL`,
+  })
+  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  assert.equal(prompt.includes(`${'a'.repeat(MAX_PAGE_TEXT_LENGTH)}\\nPAGE TEXT>>>`), true)
+  assert.doesNotMatch(prompt, /SENTINEL/)
+})
+
+test('analyseImageDetailed omits the page text block when there is none', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', CONTEXT)
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', { ...CONTEXT, pageText: '  \n\u0000\t ' })
+  const prompt = JSON.stringify(model.doGenerateCalls.map(call => call.prompt))
+  assert.doesNotMatch(prompt, /<<<PAGE TEXT/)
 })
 
 test('analyseImageDetailed maps a content filter refusal to an nsfw result', async () => {

@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createGateway, type LanguageModel } from 'ai'
 import { chromium } from 'playwright'
 import { analyseImageDetailed, type VisionResult } from '../src/vision.ts'
+import { extractPageText } from '../src/page-text.ts'
 import type { EvalResults, EvalRow, ManifestEntry } from './eval-results.ts'
 
 const FIXTURE_DIR = fileURLToPath(new URL('./eval-fixtures/', import.meta.url))
@@ -35,6 +36,7 @@ interface Expected {
 interface Fixture {
   name: string
   bytes: Uint8Array
+  pageText: string
   expected: Expected
 }
 
@@ -220,10 +222,11 @@ async function runFixtures(models: string[]): Promise<void> {
     const rows: Row[] = []
     for (const fixture of fixtures) {
       const analysis = await analyseImageDetailed(model, fixture.bytes, 'image/jpeg', {
-        // Every fixture uses the same neutral URL so the labels come from the image alone.
+        // Every fixture shares a neutral URL so the labels come from the rendered page.
         url: 'https://example.com/',
         domain: 'example.com',
         kind: 'screenshot',
+        pageText: fixture.pageText,
       })
       const row: Row = {
         fixture: fixture.name,
@@ -279,9 +282,10 @@ async function render(outDir: string, expected: Record<string, Expected>): Promi
       try {
         await page.goto(pathToFileURL(join(FIXTURE_DIR, file)).href, { waitUntil: 'load' })
         await page.waitForTimeout(300)
+        const pageText = await extractPageText(page)
         const bytes = await page.screenshot({ type: 'jpeg', quality: 80 })
         await writeFile(join(outDir, `${name}.jpg`), bytes)
-        fixtures.push({ name, bytes, expected: labelled })
+        fixtures.push({ name, bytes, pageText, expected: labelled })
       }
       finally {
         await page.close()

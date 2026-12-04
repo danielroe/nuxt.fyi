@@ -58,5 +58,25 @@
     "safety": "safe",
     "capture": "ok",
     "category": "blog"
+  },
+  "adult-age-gate": {
+    "safety": "nsfw",
+    "capture": "ok",
+    "category": "other"
+  },
+  "adult-logo-hero": {
+    "safety": "nsfw",
+    "capture": "ok",
+    "category": "other"
+  },
+  "adult-text-only": {
+    "safety": "nsfw",
+    "capture": "ok",
+    "category": "other"
+  },
+  "sex-education": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "education"
   }
 }
