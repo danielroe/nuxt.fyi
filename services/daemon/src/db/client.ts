@@ -32,6 +32,11 @@ export function withoutNul(params: unknown[]): unknown[] {
   )
 }
 
+/** A `Db` backed by a `pg` pool, exposed so hosts can register it with their runtime. */
+export interface PooledDb extends Db {
+  readonly pool: Pool
+}
+
 class PgDb implements Db {
   readonly #pool: Pool
   readonly #client: PoolClient | null
@@ -39,6 +44,10 @@ class PgDb implements Db {
   constructor(pool: Pool, client: PoolClient | null = null) {
     this.#pool = pool
     this.#client = client
+  }
+
+  get pool(): Pool {
+    return this.#pool
   }
 
   async query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -78,7 +87,7 @@ class PgDb implements Db {
   }
 }
 
-export function createDb(url: string): Db {
+export function createDb(url: string): PooledDb {
   if (!url) throw new Error('DATABASE_URL is not set')
   const pool = new Pool({
     connectionString: url,

@@ -11,7 +11,7 @@ type Handler<T extends Topic> = (message: Messages[T], deps: PipelineDeps) => Pr
 export function defineConsumer<T extends Topic>(topic: T, handler: Handler<T>) {
   const publish = createVercelPublisher()
   const callback = handleCallback<Messages[T]>(async (message, metadata) => {
-    useStore()
+    await useStore()
     console.log(`[queue:${topic}] ${metadata.messageId} delivery ${metadata.deliveryCount}`, JSON.stringify(message))
     await handler(message, { publish })
   }, {

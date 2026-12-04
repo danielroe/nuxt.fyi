@@ -12,7 +12,7 @@ export function defineCron(name: string, ingest: Ingest) {
       throw new HTTPError({ status: 401, message: 'unauthorised' })
     }
     const started = Date.now()
-    const result = await ingest(useStore())
+    const result = await ingest(await useStore())
     console.log(`[cron:${name}] ${result.skipped ? 'skipped (fresh)' : `ingested ${result.count}`} in ${Date.now() - started}ms`)
     return { ok: true, ...result }
   })

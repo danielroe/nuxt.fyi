@@ -1,20 +1,17 @@
+import { openStore } from '@nuxt-fyi/daemon/store'
 import { attachDatabasePool } from '@vercel/functions/db-connections'
 import { createError } from 'nuxt/server'
-import { Pool, types } from 'pg'
 
-// Return Postgres int8 (OID 20, the type of every `COUNT(*)`) as a JS number.
-types.setTypeParser(20, Number)
-
-let cached: Pool | null = null
-let logged = false
+let opened: ReturnType<typeof openStore> | null = null
 
 /**
- * Returns the shared Postgres pool, creating it on first use. Registered with
+ * Opens the shared Postgres pool on first use. The daemon's store functions (used by
+ * `/api/submit`) and the read routes below share it. Registered with
  * `attachDatabasePool` so Vercel keeps the function instance alive while pooled
  * connections drain; the call is a no-op outside Vercel.
  */
-export function getPool(): Pool {
-  if (cached) return cached
+export function useDatabase(): ReturnType<typeof openStore> {
+  if (opened) return opened
   const connectionString = process.env.DATABASE_URL
   if (!connectionString) {
     throw createError({
@@ -23,25 +20,26 @@ export function getPool(): Pool {
       message: 'DATABASE_URL is not configured',
     })
   }
-  if (!logged) {
-    console.log('[dashboard] postgres pool created')
-    logged = true
-  }
-  const pool = new Pool({ connectionString, idleTimeoutMillis: 10_000 })
-  pool.on('error', err => console.error('[dashboard] postgres pool error', err))
-  attachDatabasePool(pool)
-  cached = pool
-  return pool
+  opened = openStore(connectionString).then(
+    (db) => {
+      attachDatabasePool(db.pool)
+      console.log('[dashboard] postgres pool created')
+      return db
+    },
+    (err: unknown) => {
+      opened = null
+      throw err
+    },
+  )
+  return opened
 }
 
 export async function query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-  const result = await getPool().query(sql, params)
-  return result.rows as T[]
+  return (await useDatabase()).query<T>(sql, params)
 }
 
 export async function one<T>(sql: string, params: unknown[] = []): Promise<T | null> {
-  const rows = await query<T>(sql, params)
-  return rows[0] ?? null
+  return (await (await useDatabase()).one<T>(sql, params)) ?? null
 }
 
 export interface ScanRow {

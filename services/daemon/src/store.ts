@@ -1,6 +1,5 @@
 import { config } from './config.ts'
-import { createDb, type Db } from './db/client.ts'
-import { migrate } from './db/migrate.ts'
+import { createDb, type Db, type PooledDb } from './db/client.ts'
 import type { VisionResult } from './scan/remote.ts'
 
 let db: Db | null = null
@@ -15,10 +14,19 @@ function getDb(): Db {
   return db
 }
 
-/** Creates the pool from `DATABASE_URL`, applies pending migrations, and installs it. */
-export async function openStore(): Promise<Db> {
-  const next = createDb(config.databaseUrl)
-  await migrate(next)
+let opened: { url: string, db: PooledDb } | null = null
+
+/**
+ * Creates the pool for `databaseUrl` (default `DATABASE_URL`) and installs it. Later calls
+ * with the same URL return the same pool. Migrations are not applied; run `migrate()`.
+ */
+export async function openStore(databaseUrl: string = config.databaseUrl): Promise<PooledDb> {
+  if (opened) {
+    if (opened.url !== databaseUrl) throw new Error('store is already open on a different database')
+    return opened.db
+  }
+  const next = createDb(databaseUrl)
+  opened = { url: databaseUrl, db: next }
   setDb(next)
   return next
 }

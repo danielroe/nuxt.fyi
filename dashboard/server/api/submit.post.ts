@@ -3,7 +3,7 @@ import { getScan, recordDomainSeen } from '@nuxt-fyi/daemon/store'
 import { decideSubmit, type SubmitDecision } from '@nuxt-fyi/daemon/submit'
 import { createError, defineEventHandler, getRequestIP, readBody } from 'nuxt/server'
 import type { SubmitResult } from '#shared/api'
-import { usePipelineStore } from '../utils/pipeline'
+import { useDatabase } from '../utils/db'
 import { rateLimit, sweep } from '../utils/rate-limit'
 
 interface SubmitBody { url?: unknown }
@@ -70,12 +70,13 @@ export default defineEventHandler(async (event): Promise<SubmitResult> => {
     throw createError({ status: 400, statusText: 'Bad Request', message: 'only http(s) urls are supported' })
   }
 
-  if (!usePipelineStore()) {
+  if (!process.env.DATABASE_URL) {
     throw createError({ status: 503, statusText: 'Service Unavailable', message: 'submit endpoint is not configured' })
   }
 
   let decision: SubmitDecision
   try {
+    await useDatabase()
     decision = await decideSubmit(candidate, { publish, getScan, recordDomainSeen })
   }
   catch (err) {

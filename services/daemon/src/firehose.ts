@@ -5,6 +5,7 @@ import { extractTrigger, extractUrls } from './extract.ts'
 import { canonicalDomain, normaliseUrl, shouldSkipDomain } from './domains.ts'
 import { FirehoseBatcher } from './firehose-batcher.ts'
 import { getMeta } from './db/meta.ts'
+import { migrate } from './db/migrate.ts'
 import { openStore } from './store.ts'
 import { publishFirehoseDetect } from './pipeline/firehose.ts'
 import { createInlinePublisher } from './pipeline/inline.ts'
@@ -13,6 +14,7 @@ import { getSelfDid } from './notify/bluesky-client.ts'
 import { createVercelPublisher } from './queue/vercel.ts'
 
 const db = await openStore()
+await migrate(db)
 
 const counts: Record<Topic, number> = { detect: 0, capture: 0, notify: 0, reply: 0 }
 
