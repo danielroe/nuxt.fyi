@@ -72,3 +72,21 @@ test('different posts requesting the same domain stay independent', async () => 
   const pending = await store.pendingRepliesForDomain(domain)
   assert.equal(pending.length, 2)
 })
+
+test('a reply claim is exclusive until it is released or goes stale', async () => {
+  const post = makePost('claim')
+  const domain = 'claim.example'
+  const now = 1_700_000_000_000
+  assert.equal(await store.claimReply(post.postUri, domain, now), false)
+  await store.recordReplyRequest({ ...post, domain })
+
+  assert.equal(await store.claimReply(post.postUri, domain, now), true)
+  assert.equal(await store.claimReply(post.postUri, domain, now + 1000), false)
+  await store.releaseReplyClaim(post.postUri, domain)
+  assert.equal(await store.claimReply(post.postUri, domain, now + 2000), true)
+  assert.equal(await store.claimReply(post.postUri, domain, now + 2000 + store.REPLY_CLAIM_STALE_MS + 1), true)
+
+  await store.markReplySent(post.postUri, domain)
+  await store.releaseReplyClaim(post.postUri, domain)
+  assert.equal(await store.claimReply(post.postUri, domain, now + 10 * store.REPLY_CLAIM_STALE_MS), false)
+})

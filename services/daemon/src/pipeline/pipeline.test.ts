@@ -16,6 +16,7 @@ const store = await import('../store.ts')
 const { handleDetect, handleCapture, handleNotify, handleReply, createInlinePublisher, idempotencyKey, RetryLater } = await import('./index.ts')
 const { FirehoseBatcher } = await import('../firehose-batcher.ts')
 const { publishFirehoseDetect } = await import('./firehose.ts')
+const { flushPendingReplies, tryImmediateReply } = await import('./replies.ts')
 type Db = import('../db/client.ts').Db
 type Publisher = import('./index.ts').Publisher
 type Topic = import('./index.ts').Topic
@@ -459,6 +460,83 @@ test('a fresh scan short-circuits reply detection but still flushes the pending 
 
   assert.equal(net.blueskyPosts, 1)
   assert.equal(await store.hasReplied('at://did:plc:alice/app.bsky.feed.post/race', domain), true)
+})
+
+async function pendingReply(domain: string, suffix: string): Promise<Messages['reply']> {
+  const message = replyMessage(domain, suffix)
+  await store.recordReplyRequest(message)
+  return message
+}
+
+test('two overlapping flushes of the same domain post the reply once', async () => {
+  const domain = 'reply-overlap.example'
+  await seedScan(domain, { scannedAt: Date.now() })
+  const message = await pendingReply(domain, 'overlap')
+
+  await Promise.all([flushPendingReplies(domain), flushPendingReplies(domain)])
+
+  assert.equal(net.blueskyPosts, 1)
+  assert.equal(await store.hasReplied(message.postUri, domain), true)
+})
+
+test('a failed reply releases its claim so the next flush sends it', async () => {
+  const domain = 'reply-retry.example'
+  await seedScan(domain, { scannedAt: Date.now() })
+  const message = await pendingReply(domain, 'retry')
+
+  failing.bluesky = true
+  await flushPendingReplies(domain)
+  assert.equal(await store.hasReplied(message.postUri, domain), false)
+
+  failing.bluesky = false
+  await flushPendingReplies(domain)
+  assert.equal(net.blueskyPosts, 1)
+  assert.equal(await store.hasReplied(message.postUri, domain), true)
+})
+
+test('a sent reply whose completion write keeps failing is not sent again', async () => {
+  const domain = 'reply-lost.example'
+  await seedScan(domain, { scannedAt: Date.now() })
+  await pendingReply(domain, 'lost')
+
+  const restore = withFailingWrites(sql => sql.includes('SET replied_at'), 10)
+  try {
+    await flushPendingReplies(domain)
+  }
+  finally {
+    restore()
+  }
+  await flushPendingReplies(domain)
+  assert.equal(net.blueskyPosts, 1)
+})
+
+test('an immediate reply records the request before posting', async () => {
+  const domain = 'reply-immediate.example'
+  await seedScan(domain, { scannedAt: Date.now() })
+  const message = replyMessage(domain, 'immediate')
+
+  failing.bluesky = true
+  assert.equal(await tryImmediateReply(message, domain, message.authorDid, Date.now()), false)
+
+  const rows = await db.query<{ replied_at: number | null, claimed_at: number | null }>(
+    'SELECT replied_at, claimed_at FROM reply_requests WHERE post_uri = $1 AND domain = $2',
+    [message.postUri, domain],
+  )
+  assert.deepEqual(rows, [{ replied_at: null, claimed_at: null }])
+})
+
+test('two overlapping immediate replies to the same mention post once', async () => {
+  const domain = 'reply-immediate-overlap.example'
+  await seedScan(domain, { scannedAt: Date.now() })
+  const message = replyMessage(domain, 'immediate-overlap')
+  const now = Date.now()
+
+  await Promise.all([
+    tryImmediateReply(message, domain, message.authorDid, now),
+    tryImmediateReply(message, domain, message.authorDid, now),
+  ])
+
+  assert.equal(net.blueskyPosts, 1)
 })
 
 test('the inline publisher runs the chain in process and schedules RetryLater', async () => {

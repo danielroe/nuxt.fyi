@@ -701,6 +701,7 @@ export interface ReplyRequestRow {
   domain: string
   requested_at: number
   replied_at: number | null
+  claimed_at: number | null
 }
 
 /**
@@ -740,6 +741,31 @@ export async function pendingRepliesForDomain(domain: string): Promise<ReplyRequ
   return getDb().query<ReplyRequestRow>(
     `SELECT * FROM reply_requests WHERE domain = $1 AND replied_at IS NULL ORDER BY requested_at ASC`,
     [domain],
+  )
+}
+
+/** How long a reply claim blocks other posters before it counts as abandoned. */
+export const REPLY_CLAIM_STALE_MS = 10 * 60 * 1000
+
+/**
+ * Claims a pending reply before posting it. False means it was already sent or another
+ * process holds a claim younger than `REPLY_CLAIM_STALE_MS`, so this one must not post.
+ */
+export async function claimReply(postUri: string, domain: string, now = Date.now()): Promise<boolean> {
+  const row = await getDb().one<{ post_uri: string }>(`
+    UPDATE reply_requests SET claimed_at = $3
+    WHERE post_uri = $1 AND domain = $2 AND replied_at IS NULL
+      AND (claimed_at IS NULL OR claimed_at < $4)
+    RETURNING post_uri
+  `, [postUri, domain, now, now - REPLY_CLAIM_STALE_MS])
+  return !!row
+}
+
+/** Drops an unsent reply's claim so a later flush can retry it. */
+export async function releaseReplyClaim(postUri: string, domain: string): Promise<void> {
+  await getDb().query(
+    'UPDATE reply_requests SET claimed_at = NULL WHERE post_uri = $1 AND domain = $2 AND replied_at IS NULL',
+    [postUri, domain],
   )
 }
 
