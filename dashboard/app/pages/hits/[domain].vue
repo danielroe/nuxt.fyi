@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
-import { categoryLabel } from '#shared/utils/categories'
+import { categoryLabel, isSiteCategory } from '#shared/utils/categories'
 import { fmtNumber } from '~/composables/format'
 
 definePageMeta({ name: 'hits-detail' })
@@ -68,11 +68,12 @@ const backTo = computed<RouteLocationRaw>(() => {
         <DomainText :domain="data.domain" />
         <span class="tag">{{ data.version ? `v${data.version}` : 'version ?' }}</span>
         <NuxtLink
-          v-if="data.siteCategory"
+          v-if="isSiteCategory(data.siteCategory)"
           :to="{ name: 'hits-list', params: {}, query: { category: data.siteCategory } }"
           class="tag category"
           :title="`more ${categoryLabel(data.siteCategory)} sites`"
         ><span class="sr-only">category </span>{{ categoryLabel(data.siteCategory) }}</NuxtLink>
+        <span v-else-if="data.siteCategory" class="tag"><span class="sr-only">category </span>{{ categoryLabel(data.siteCategory) }}</span>
         <span v-if="data.rank" class="rank" :title="`Tranco popularity rank`">#{{ data.rank.toLocaleString() }}</span>
       </h1>
       <p v-if="data.title" class="muted">{{ data.title }}</p>
