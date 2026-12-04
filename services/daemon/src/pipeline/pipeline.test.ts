@@ -56,6 +56,7 @@ function recordingPublisher(): { publisher: Publisher, sent: Recorded[] } {
 
 const realFetch = globalThis.fetch
 const net = { discord: 0, blueskyPosts: 0 }
+let blueskyRecords: Array<{ text: string, embed?: { external?: { uri: string } } }> = []
 const failing = { discord: false, bluesky: false }
 let onDiscord: (() => void) | null = null
 let scannerGate: (() => Promise<void>) | null = null
@@ -78,12 +79,13 @@ beforeEach(async () => {
   await db.query('DELETE FROM outbox')
   net.discord = 0
   net.blueskyPosts = 0
+  blueskyRecords = []
   failing.discord = false
   failing.bluesky = false
   onDiscord = null
   scannerGate = null
   pages = {}
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url === 'https://discord.test/webhook') {
       onDiscord?.()
@@ -97,6 +99,8 @@ beforeEach(async () => {
     if (url.endsWith('/xrpc/com.atproto.repo.createRecord')) {
       if (failing.bluesky) return Response.json({ error: 'InternalServerError', message: 'unavailable' }, { status: 500 })
       net.blueskyPosts++
+      const body = input instanceof Request ? await input.clone().text() : String(init?.body ?? '{}')
+      blueskyRecords.push((JSON.parse(body) as { record: typeof blueskyRecords[number] }).record)
       return Response.json({ uri: `at://did:plc:testbot/app.bsky.feed.post/${net.blueskyPosts}`, cid: BSKY_CID })
     }
     if (url === 'https://scanner.test/capture') {
@@ -426,6 +430,7 @@ test('reply answers an @-mention from a fresh scan without publishing detection'
   await handleReply(replyMessage('reply-fresh.example', 'fresh'), { publish: publisher })
 
   assert.equal(net.blueskyPosts, 1)
+  assert.equal(blueskyRecords[0]!.text, 'reply-fresh.example is built with Nuxt v4.3.0.')
   assert.deepEqual(sent, [])
   assert.equal(await store.hasReplied('at://did:plc:alice/app.bsky.feed.post/fresh', 'reply-fresh.example'), true)
 })
@@ -764,6 +769,8 @@ test('a reply for a redirecting domain is answered once the destination is captu
   ])
   assert.match(sent[2]!.options!.idempotencyKey!, /^capture:via-source\.example>via-dest\.example:\d{4}-\d{2}-\d{2}$/)
   assert.equal(net.blueskyPosts, 1)
+  assert.equal(blueskyRecords[0]!.text, 'via-source.example redirects to via-dest.example, which is built with Nuxt v4.3.0.')
+  assert.equal(blueskyRecords[0]!.embed?.external?.uri, 'https://nuxt.fyi/hits/via-dest.example')
   assert.equal(await store.hasReplied(message.postUri, 'via-source.example'), true)
 })
 
@@ -779,6 +786,7 @@ test('a firehose redirect answers replies pending on the source when the destina
 
   assert.deepEqual(sent.map(s => s.message), [{ domain: 'via-plain-dest.example', reason: 'redirect', via: ['via-plain-source.example'] }])
   assert.equal(net.blueskyPosts, 1)
+  assert.equal(blueskyRecords[0]!.text, `via-plain-source.example redirects to via-plain-dest.example, which as far as I can tell isn't built with Nuxt.`)
   assert.equal(await store.hasReplied(pending.postUri, 'via-plain-source.example'), true)
 })
 
@@ -798,6 +806,8 @@ test('a reply for a redirecting domain is answered from a destination that is fr
   ])
   assert.equal((await store.getScan('via-cached-dest.example'))?.scanned_at, cachedAt)
   assert.equal(net.blueskyPosts, 1)
+  assert.equal(blueskyRecords[0]!.text, 'via-cached-source.example redirects to via-cached-dest.example, which is built with Nuxt v4.3.0.')
+  assert.equal(blueskyRecords[0]!.embed?.external?.uri, 'https://nuxt.fyi/hits/via-cached-dest.example')
   assert.equal(await store.hasReplied(message.postUri, 'via-cached-source.example'), true)
 })
 
@@ -821,6 +831,10 @@ test('replies pending anywhere on a two-hop redirect chain are answered by the f
   ])
   assert.match(sent[2]!.options!.idempotencyKey!, /^detect:reply:hop-a\.example>hop-b\.example>hop-c\.example:/)
   assert.equal(net.blueskyPosts, 2)
+  assert.deepEqual(blueskyRecords.map(record => record.text).sort(), [
+    'hop-a.example redirects to hop-c.example, which is built with Nuxt v4.3.0.',
+    'hop-b.example redirects to hop-c.example, which is built with Nuxt v4.3.0.',
+  ])
   assert.equal(await store.hasReplied(message.postUri, 'hop-a.example'), true)
   assert.equal(await store.hasReplied(middle.postUri, 'hop-b.example'), true)
 })
@@ -835,6 +849,7 @@ test('a reply for a cached redirect is answered at once when the destination is 
 
   assert.deepEqual(sent, [])
   assert.equal(net.blueskyPosts, 1)
+  assert.equal(blueskyRecords[0]!.text, 'ptr-source.example redirects to ptr-dest.example, which is built with Nuxt v4.3.0.')
   assert.equal(await store.hasReplied(message.postUri, 'ptr-source.example'), true)
 })
 
@@ -866,6 +881,7 @@ test('a redirect back into its own chain is not followed and answers the chain',
   await handleDetect({ domain: 'loop-b.example', reason: 'reply', via: ['loop-a.example'] }, { publish: publisher })
 
   assert.deepEqual(sent, [])
+  assert.equal(blueskyRecords[0]!.text, 'loop-a.example redirects to loop-b.example, which redirects to loop-a.example.')
   assert.equal(await store.hasReplied(pending.postUri, 'loop-a.example'), true)
 })
 
@@ -1098,7 +1114,7 @@ test('a firehose redirect follows a cached redirect to the end of the chain', as
   assert.deepEqual(sent.map(s => s.message), [
     { domain: 'cached-end.example', reason: 'redirect', via: ['chain-src.example', 'cached-mid.example'] },
   ])
-  assert.equal(net.blueskyPosts, 1)
+  assert.equal(blueskyRecords[0]!.text, 'chain-src.example redirects to cached-end.example, which is built with Nuxt v4.3.0.')
   assert.equal(await store.hasReplied(pending.postUri, 'chain-src.example'), true)
 })
 
@@ -1114,7 +1130,40 @@ test('an immediate reply stops at a cached redirect loop or a skipped destinatio
   await handleReply(skip, { publish: publisher })
 
   assert.deepEqual(sent, [])
-  assert.equal(net.blueskyPosts, 2)
+  assert.deepEqual(blueskyRecords.map(record => record.text), [
+    'cached-loop-a.example redirects to cached-loop-b.example, which redirects to cached-loop-a.example.',
+    'cached-skip.example redirects to bsky.app.',
+  ])
   assert.equal(await store.hasReplied(loop.postUri, 'cached-loop-a.example'), true)
   assert.equal(await store.hasReplied(skip.postUri, 'cached-skip.example'), true)
+})
+
+test('a redirect to a skipped domain answers replies pending on the source', async () => {
+  pages['https://skip-source.example/'] = { html: PLAIN_HTML, url: 'https://bsky.app/profile/someone' }
+  const pending = await pendingReply('skip-source.example', 'skip')
+  const { publisher, sent } = recordingPublisher()
+
+  await handleDetect({ domain: 'skip-source.example', reason: 'firehose' }, { publish: publisher })
+
+  assert.deepEqual(sent, [])
+  assert.equal(blueskyRecords[0]!.text, 'skip-source.example redirects to bsky.app.')
+  assert.equal(await store.hasReplied(pending.postUri, 'skip-source.example'), true)
+})
+
+test('a reply for a domain that redirects to an unreachable destination says so', async () => {
+  pages['https://via-err-source.example/'] = { html: PLAIN_HTML, url: 'https://via-err-dest.example/' }
+  const mocked = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input instanceof Request ? input.url : input).startsWith('https://via-err-dest.example/')) throw new Error('getaddrinfo ENOTFOUND')
+    return mocked(input, init)
+  }) as typeof fetch
+  const { publisher, sent } = recordingPublisher()
+  const message = replyMessage('via-err-source.example', 'via-err')
+
+  await handleReply(message, { publish: publisher })
+  await runQueued(sent, publisher)
+
+  assert.ok((await store.getScan('via-err-dest.example'))?.error)
+  assert.equal(blueskyRecords[0]!.text, `via-err-source.example redirects to via-err-dest.example, which I couldn't reach to check.`)
+  assert.equal(await store.hasReplied(message.postUri, 'via-err-source.example'), true)
 })

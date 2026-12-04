@@ -76,7 +76,7 @@ export async function tryImmediateReply(target: ReplyTarget, domain: string, aut
 async function sendClaimedReply(target: ReplyTarget, requested: string, domain: string, scan: ScanRow | null, note = ''): Promise<boolean> {
   let sent = false
   try {
-    sent = await replyWithScan(target, domain, scan)
+    sent = await replyWithScan(target, domain, scan, requested === domain ? undefined : requested)
   }
   catch (err) {
     log.error(`[bluesky-reply] reply to ${target.postUri} for ${requested} failed:`, (err as Error).message)
