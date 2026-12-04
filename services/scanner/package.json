@@ -13,6 +13,7 @@
     "preview": "node --env-file-if-exists=../../.env .output/server/index.mjs",
     "test": "node --test 'src/**/*.test.ts'",
     "test:types": "tsc --noEmit",
+    "eval-vision": "node --env-file-if-exists=../../.env scripts/eval-vision.ts",
     "install-extension": "node scripts/fetch-extension.mjs"
   },
   "dependencies": {

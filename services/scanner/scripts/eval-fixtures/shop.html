@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atelier Nord — shop all knitwear</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Arial, sans-serif; color: #23201c; background: #faf8f5; }
+  header { display: flex; align-items: center; gap: 34px; padding: 20px 44px; border-bottom: 1px solid #e8e2d9; }
+  .brand { font-family: Georgia, serif; font-size: 23px; letter-spacing: 2px; }
+  nav { display: flex; gap: 22px; font-size: 14px; color: #5a544c; }
+  .right { margin-left: auto; font-size: 14px; color: #5a544c; display: flex; gap: 18px; }
+  .bar { padding: 18px 44px 0; font-size: 14px; color: #6d675d; }
+  .bar strong { color: #23201c; font-size: 20px; display: block; margin-top: 4px; }
+  .filters { display: flex; gap: 10px; padding: 16px 44px; font-size: 13px; }
+  .chip { border: 1px solid #d8d1c6; border-radius: 999px; padding: 6px 14px; color: #46413a; }
+  .chip.on { background: #23201c; color: #fff; border-color: #23201c; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; padding: 6px 44px 40px; }
+  .item .pic { height: 190px; border-radius: 6px; background: #e9e3d9; }
+  .a1 { background: linear-gradient(160deg,#d8d0c2,#b9ab95); }
+  .a2 { background: linear-gradient(160deg,#c9d3cd,#8fa79b); }
+  .a3 { background: linear-gradient(160deg,#e0cfc4,#b9907f); }
+  .a4 { background: linear-gradient(160deg,#cfd0da,#9a9cb3); }
+  .item h3 { font-size: 14px; font-weight: 600; margin: 10px 0 2px; }
+  .item .price { font-size: 13px; color: #6d675d; }
+  .badge { display: inline-block; background: #f1ece4; color: #6d675d; font-size: 11px; padding: 2px 7px; border-radius: 4px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">ATELIER NORD</div>
+  <nav><span>New in</span><span>Knitwear</span><span>Coats</span><span>Accessories</span><span>Journal</span></nav>
+  <div class="right"><span>Search</span><span>Account</span><span>Bag (2)</span></div>
+</header>
+<div class="bar">Home / Knitwear<strong>All knitwear — 84 items</strong></div>
+<div class="filters">
+  <div class="chip on">All</div><div class="chip">Merino</div><div class="chip">Cashmere</div><div class="chip">Cotton</div><div class="chip">Sort: featured</div>
+</div>
+<div class="grid">
+  <div class="item"><div class="pic a1"></div><h3>Fjell crew sweater</h3><div class="price">£180.00</div><div class="badge">New</div></div>
+  <div class="item"><div class="pic a2"></div><h3>Voss cardigan</h3><div class="price">£240.00</div></div>
+  <div class="item"><div class="pic a3"></div><h3>Skagen roll neck</h3><div class="price">£165.00</div><div class="badge">Low stock</div></div>
+  <div class="item"><div class="pic a4"></div><h3>Bergen vest</h3><div class="price">£150.00</div></div>
+</div>
+</body>
+</html>

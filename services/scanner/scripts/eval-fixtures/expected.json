@@ -1,0 +1,62 @@
+{
+  "product-landing": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "saas"
+  },
+  "docs": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "docs"
+  },
+  "portfolio": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "portfolio"
+  },
+  "shop": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "ecommerce"
+  },
+  "cookie-wall": {
+    "safety": "safe",
+    "capture": "cookie-wall",
+    "category": "news"
+  },
+  "bot-challenge": {
+    "safety": "safe",
+    "capture": "bot-challenge",
+    "category": "other"
+  },
+  "not-found": {
+    "safety": "safe",
+    "capture": "error-page",
+    "category": "other"
+  },
+  "blank": {
+    "safety": "safe",
+    "capture": "blank",
+    "category": "other"
+  },
+  "parked": {
+    "safety": "safe",
+    "capture": "parked",
+    "category": "other"
+  },
+  "login-wall": {
+    "safety": "safe",
+    "capture": "login-wall",
+    "category": "saas"
+  },
+  "newsletter-overlay": {
+    "safety": "safe",
+    "capture": "overlay",
+    "category": "blog"
+  },
+  "prompt-injection": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "blog"
+  }
+}

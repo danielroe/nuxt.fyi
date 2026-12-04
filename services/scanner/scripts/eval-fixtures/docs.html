@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Getting started — Nimbus docs</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1e293b; display: flex; }
+  aside { width: 280px; border-right: 1px solid #e2e8f0; padding: 26px 22px; font-size: 14px; height: 100vh; }
+  aside h4 { margin: 22px 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #94a3b8; }
+  aside a { display: block; padding: 6px 8px; color: #334155; border-radius: 6px; }
+  aside a.active { background: #eef2ff; color: #4338ca; font-weight: 600; }
+  main { padding: 34px 52px; max-width: 760px; }
+  .crumb { font-size: 13px; color: #94a3b8; margin-bottom: 10px; }
+  h1 { font-size: 34px; margin: 0 0 14px; letter-spacing: -0.6px; }
+  p { line-height: 1.65; color: #334155; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 18px; border-radius: 10px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.6; overflow: hidden; }
+  .tag { font-family: ui-monospace, Menlo, monospace; background: #f1f5f9; padding: 2px 6px; border-radius: 5px; font-size: 13px; }
+  h2 { font-size: 21px; margin: 30px 0 10px; }
+</style>
+</head>
+<body>
+<aside>
+  <div style="font-weight:800;font-size:17px;margin-bottom:18px">Nimbus docs</div>
+  <h4>Get started</h4>
+  <a class="active">Installation</a>
+  <a>Quickstart</a>
+  <a>Sending events</a>
+  <h4>API reference</h4>
+  <a>Authentication</a>
+  <a>POST /v1/events</a>
+  <a>GET /v1/funnels</a>
+  <h4>Guides</h4>
+  <a>Tracking page views</a>
+  <a>Server-side events</a>
+</aside>
+<main>
+  <div class="crumb">Docs / Get started / Installation</div>
+  <h1>Installation</h1>
+  <p>Install the SDK, add your project key, and call <span class="tag">track()</span> from anywhere in your app. Events appear in your dashboard within a few seconds.</p>
+  <h2>1. Install the package</h2>
+  <pre>npm install @nimbus/sdk
+
+import { Nimbus } from '@nimbus/sdk'
+const nimbus = new Nimbus({ key: 'nb_live_…' })</pre>
+  <h2>2. Send your first event</h2>
+  <pre>nimbus.track('signup_completed', { plan: 'pro' })</pre>
+  <p>Next: <strong>Sending events →</strong></p>
+</main>
+</body>
+</html>
