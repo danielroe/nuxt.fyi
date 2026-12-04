@@ -16,7 +16,7 @@
     "@vercel/functions": "^3.12.1",
     "@vercel/oidc": "^5.0.1",
     "@vercel/queue": "^0.11.1",
-    "nitro": "3.0.260903-beta"
+    "nitro": "^3.0.261103-rc"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
