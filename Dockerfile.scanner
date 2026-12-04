@@ -10,6 +10,7 @@ RUN npm install -g pnpm@12.15.0
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY services/daemon/package.json services/daemon/
+COPY services/pipeline/package.json services/pipeline/
 COPY services/scanner/package.json services/scanner/
 COPY dashboard/package.json dashboard/
 
