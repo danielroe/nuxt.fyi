@@ -186,11 +186,11 @@ async function captureScreenshot(url: string, domain: string): Promise<Screensho
     }
 
     await page.waitForTimeout(800)
+    const pageText = await extractPageText(page)
     await page.addStyleTag({ content: CONSENT_HIDE_CSS }).catch(() => { /* noop */ })
     await hideViewportOverlays(page).catch(() => { /* noop */ })
     await page.waitForTimeout(200)
 
-    const pageText = await extractPageText(page)
     const bytes = await page.screenshot({
       type: 'jpeg',
       quality: 80,
