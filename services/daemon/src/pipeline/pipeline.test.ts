@@ -180,7 +180,7 @@ test('detect publishes detection for the destination of a cross-domain redirect'
   assert.equal(sent.length, 1)
   assert.equal(sent[0]!.topic, 'detect')
   assert.deepEqual(sent[0]!.message, { domain: 'detect-destination.example', reason: 'redirect' })
-  assert.match(sent[0]!.options!.idempotencyKey!, /^detect:detect-destination\.example:\d{4}-\d{2}-\d{2}$/)
+  assert.match(sent[0]!.options!.idempotencyKey!, /^detect:redirect:detect-destination\.example:\d{4}-\d{2}-\d{2}$/)
 })
 
 test('detect skips a scan fresher than the rescan window', async () => {
@@ -297,7 +297,7 @@ test('reply records a request and the scan flushes it after detection and captur
   assert.equal(sent.length, 1)
   assert.equal(sent[0]!.topic, 'detect')
   assert.deepEqual(sent[0]!.message, { domain: 'reply-stale.example', reason: 'reply' })
-  assert.match(sent[0]!.options!.idempotencyKey!, /^detect:reply-stale\.example:\d{4}-\d{2}-\d{2}$/)
+  assert.match(sent[0]!.options!.idempotencyKey!, /^detect:reply:reply-stale\.example:\d{4}-\d{2}-\d{2}$/)
   assert.equal(await store.hasReplied('at://did:plc:alice/app.bsky.feed.post/stale', 'reply-stale.example'), false)
 
   await handleDetect(sent[0]!.message as Messages['detect'], { publish: publisher })
@@ -422,7 +422,9 @@ test('idempotency keys are stable within a UTC day and differ across days and do
   const other: Messages['detect'] = { domain: 'other.example', reason: 'firehose' }
 
   assert.equal(idempotencyKey('detect', message, now), idempotencyKey('detect', message, sameDay))
-  assert.equal(idempotencyKey('detect', message, now), 'detect:keys.example:2026-12-04')
+  assert.equal(idempotencyKey('detect', message, now), 'detect:firehose:keys.example:2026-12-04')
+  assert.notEqual(idempotencyKey('detect', message, now), idempotencyKey('detect', { domain: 'keys.example', reason: 'reply' }, now))
+  assert.notEqual(idempotencyKey('detect', message, now), idempotencyKey('detect', { domain: 'keys.example', reason: 'submit' }, now))
   assert.notEqual(idempotencyKey('detect', message, now), idempotencyKey('detect', message, nextDay))
   assert.notEqual(idempotencyKey('detect', message, now), idempotencyKey('detect', other, now))
   assert.notEqual(idempotencyKey('detect', message, now), idempotencyKey('notify', { domain: 'keys.example' }, now))

@@ -131,7 +131,8 @@ queue topics:
 
 Every handler is idempotent under at-least-once delivery: the queue may redeliver,
 several deployments can overlap during a rollback, and duplicate messages are normal.
-Idempotency keys are per topic, domain and UTC day. The Bluesky interval is reserved in
+Idempotency keys are per topic, domain and UTC day, and detection keys also carry the
+reason. The Bluesky interval is reserved in
 Postgres (`meta.bluesky_next_post_at`) so the 15-minute gap holds across every consumer.
 
 The whole topology is declared in the root `vercel.json`. Each queue route gets its own
