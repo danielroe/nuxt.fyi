@@ -13,6 +13,8 @@ interface ClassifyBody {
   url: string
   /** Domain the image belongs to. Defaults to the URL's hostname. */
   domain?: string
+  /** URL of the page the image came from. Defaults to `url`. */
+  pageUrl?: string
   kind?: VisionContext['kind']
   /** Title, description and leading body text of the page the image came from, when known. */
   pageText?: string
@@ -73,7 +75,7 @@ export default defineHandler(async (event): Promise<ClassifyResponse> => {
     const mediaType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
     const image = await boundImageSize(buf, mediaType)
     const vision = await analyseImage(image.bytes, image.mediaType, {
-      url: body.url,
+      url: typeof body.pageUrl === 'string' && body.pageUrl ? body.pageUrl : body.url,
       domain: body.domain || hostnameOf(body.url),
       kind: body.kind === 'screenshot' ? 'screenshot' : 'og-image',
       pageText: typeof body.pageText === 'string' ? body.pageText : undefined,

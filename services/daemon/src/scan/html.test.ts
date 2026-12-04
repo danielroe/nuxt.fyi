@@ -92,3 +92,19 @@ test('keeps the browser-pass block signal when both passes are refused', async (
   assert.equal(result.profile, 'browser')
   assert.equal(result.blockSignal, 'cloudflare-challenge')
 })
+
+test('keeps quotes of the other kind inside meta content values', async () => {
+  stubFetch(() => new Response(`<html><head>
+    <meta property="og:title" content='The "Dons" Hub'>
+    <meta name="description" content="Children's football club">
+  </head><body></body></html>`, { status: 200 }))
+  const result = await scanHtml('https://example.com/')
+  assert.equal(result.title, 'The "Dons" Hub')
+  assert.equal(result.description, 'Children\'s football club')
+})
+
+test('reads meta content written before the property attribute', async () => {
+  stubFetch(() => new Response(`<meta content="Children's football club" name="description">`, { status: 200 }))
+  const result = await scanHtml('https://example.com/')
+  assert.equal(result.description, 'Children\'s football club')
+})

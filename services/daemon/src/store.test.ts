@@ -210,6 +210,73 @@ test('detection, capture and vision writes share one row without clobbering each
   assert.equal(row?.hosting_platform, 'vercel')
 })
 
+test('a category-only update leaves the other vision fields alone', async () => {
+  await store.recordDetection({
+    domain: 'category.example',
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    confidence: 10,
+    signals: '[]',
+    finalUrl: 'https://category.example/',
+    title: 'Category',
+    ogImage: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+  await store.recordCapture({
+    domain: 'category.example',
+    ogImage: null,
+    screenshotKey: '/shots/category.jpg',
+    ogImageKey: null,
+    nsfwLabel: 'safe',
+    nsfwScore: null,
+    nsfwCategories: '{"model":"gemini"}',
+    nsfwClassifiedAt: 1234,
+    error: null,
+    vision: { model: 'gemini', safety: 'safe', capture: 'ok', category: 'other', altText: 'A club crest' },
+  })
+
+  await store.recordSiteCategory('category.example', 'sports')
+
+  const row = await store.getScan('category.example')
+  assert.equal(row?.site_category, 'sports')
+  assert.equal(row?.alt_text, 'A club crest')
+  assert.equal(row?.capture_quality, 'ok')
+  assert.equal(row?.vision_model, 'gemini')
+  assert.equal(row?.nsfw_label, 'safe')
+  assert.equal(row?.nsfw_classified_at, 1234)
+})
+
+test('the category backfill selects uncategorised Nuxt rows with an image, in domain order', async () => {
+  const rows: Array<[domain: string, isNuxt: number, screenshotKey: string | null, category: string | null]> = [
+    ['cb-c.example', 1, '/k/c.jpg', 'shop'],
+    ['cb-e.example', 1, null, null],
+    ['cb-a.example', 1, '/k/a.jpg', null],
+    ['cb-d.example', 1, '/k/d.jpg', 'saas'],
+    ['cb-f.example', 0, '/k/f.jpg', null],
+    ['cb-b.example', 1, '/k/b.jpg', 'other'],
+  ]
+  for (const [domain, isNuxt, screenshotKey, category] of rows) {
+    await db.query(
+      `INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals, screenshot_key, site_category)
+       VALUES ($1, 1, $2, 10, '[]', $3, $4)`,
+      [domain, isNuxt, screenshotKey, category],
+    )
+  }
+  const domains = async (options: Parameters<typeof store.listCategoryBackfillRows>[0]) =>
+    (await store.listCategoryBackfillRows(options)).map(row => row.domain).filter(domain => domain.startsWith('cb-'))
+
+  assert.deepEqual(await domains({}), ['cb-a.example', 'cb-b.example', 'cb-c.example'])
+  assert.deepEqual(await domains({ all: true }), ['cb-a.example', 'cb-b.example', 'cb-c.example', 'cb-d.example'])
+  assert.deepEqual(await domains({ after: 'cb-a.example' }), ['cb-b.example', 'cb-c.example'])
+  assert.deepEqual(await domains({ all: true, after: 'cb-b.example', limit: 1 }), ['cb-c.example'])
+})
+
 test('bootstrapObservations, replaceDerivedHistory and the history readers round-trip', async () => {
   await store.recordDetection({
     domain: 'hist.example',

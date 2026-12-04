@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { SITE_CATEGORIES, type SiteCategory } from './categories.ts'
 import { config } from './config.ts'
 import { createDb, type Db, type PooledDb } from './db/client.ts'
 import type { VisionResult } from './scan/remote.ts'
@@ -324,6 +325,55 @@ export async function recordNsfwClassification(input: {
     input.vision?.model ?? null,
     input.domain,
   ])
+}
+
+export interface CategoryBackfillRow {
+  domain: string
+  final_url: string | null
+  title: string | null
+  site_category: string | null
+  screenshot_key: string | null
+  og_image_key: string | null
+  og_image: string | null
+}
+
+/**
+ * Nuxt-confirmed rows with an image, in domain order. Unless `all` is set, only rows whose
+ * category is missing, `other`, or outside `SITE_CATEGORIES` are returned. `after` skips
+ * rows up to and including that domain.
+ */
+export async function listCategoryBackfillRows(options: {
+  all?: boolean
+  after?: string | null
+  limit?: number | null
+} = {}): Promise<CategoryBackfillRow[]> {
+  const conditions = ['is_nuxt = 1', '(screenshot_key IS NOT NULL OR og_image_key IS NOT NULL OR og_image IS NOT NULL)']
+  const params: unknown[] = []
+  if (!options.all) {
+    params.push(SITE_CATEGORIES.filter(category => category !== 'other'))
+    conditions.push(`(site_category IS NULL OR NOT (site_category = ANY($${params.length})))`)
+  }
+  if (options.after) {
+    params.push(options.after)
+    conditions.push(`domain > $${params.length}`)
+  }
+  let limit = ''
+  if (options.limit) {
+    params.push(options.limit)
+    limit = `LIMIT $${params.length}`
+  }
+  return getDb().query<CategoryBackfillRow>(`
+    SELECT domain, final_url, title, site_category, screenshot_key, og_image_key, og_image
+    FROM scans
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY domain
+    ${limit}
+  `, params)
+}
+
+/** Category-only update for the category backfill. Leaves every other vision field alone. */
+export async function recordSiteCategory(domain: string, category: SiteCategory): Promise<void> {
+  await getDb().query('UPDATE scans SET site_category = $1 WHERE domain = $2', [category, domain])
 }
 
 export async function recordScan(

@@ -23,14 +23,25 @@ const CAPTURE_QUALITIES = [
   'login-wall',
   'overlay',
 ] as const
-const SITE_CATEGORIES = [
+export const SITE_CATEGORIES = [
   'portfolio',
   'agency',
+  'business',
   'ecommerce',
   'saas',
+  'tool',
   'docs',
   'blog',
   'news',
+  'media',
+  'games',
+  'sports',
+  'culture',
+  'finance',
+  'real-estate',
+  'travel',
+  'food',
+  'health',
   'community',
   'event',
   'education',
@@ -105,7 +116,32 @@ safety: judges the page as a whole, image and text. "safe" for ordinary pages; "
 
 capture: what the image actually shows. "ok" when page content is visible and readable. "cookie-wall" when a cookie consent dialog covers the content. "bot-challenge" when a bot check or "checking your browser" interstitial is shown. "error-page" for an HTTP error page such as 404 or 500. "blank" when the image has no meaningful content. "parked" for a domain-parking or "this domain is for sale" page. "login-wall" when a sign-in prompt blocks the content. "overlay" when a modal such as a newsletter prompt, paywall or app-download banner covers most of the content.
 
-category: the kind of site, one of portfolio, agency, ecommerce, saas, docs, blog, news, community, event, education, government, nonprofit, personal, other. Use "other" when the image does not make it obvious.
+category: the kind of site. Judge it from the domain, the page text and the image together. The page text is usually the strongest evidence, and an image that shows only a logo is no reason to pick "other". Pick the single best fit:
+- portfolio: work samples of a designer, developer, photographer, artist or studio
+- agency: a design, marketing or development agency or consultancy selling client services
+- business: a company or brand site that is not mainly a shop or a software product, such as a manufacturer, utility, law firm, local trade or corporate page
+- ecommerce: an online shop, marketplace or product catalogue with prices
+- saas: the marketing or landing page of a software product, app or developer tool, including open-source projects
+- tool: a web app or utility used directly on the page, such as a calculator, converter, tracker, search tool, generator or data dashboard
+- docs: documentation, an API reference or a knowledge base
+- blog: a personal or company blog, or a single article
+- news: a news outlet or magazine
+- media: film, TV, music, radio, podcasts, streaming, books, comics or manga
+- games: video games, game studios, browser games, and tabletop or card games
+- sports: sports clubs, leagues, athletics departments and sports coverage
+- culture: museums, galleries, theatres, heritage and arts organisations
+- finance: banking, investing, insurance, payments and crypto
+- real-estate: property listings, estate agents, developers and property investment
+- travel: tourism, hotels, resorts, tours and transport
+- food: restaurants, cafés, bars, food and drink brands, and recipes
+- health: healthcare providers, clinics, therapy, wellness and fitness
+- community: forums, social networks, dating, clubs and membership groups
+- event: a conference, festival, meetup or other single event
+- education: schools, universities, courses and learning resources
+- government: government bodies, public services and official agencies
+- nonprofit: charities, NGOs, foundations, advocacy groups and political campaigns
+- personal: a personal home page or link-in-bio page that is not mainly a portfolio or a blog
+- other: nothing above fits, the page has no usable content (an error, parked, blank or bot-check page with no informative page text), or the page is an adult site rated "nsfw"
 
 altText: one plain sentence of at most 300 characters describing what is visible, suitable for an image alt attribute. No markdown, no surrounding quotes. Describe the layout and the key visible elements rather than repeating long marketing copy. Start with the content itself: never open with "Screenshot of", "Open Graph image for", "A web page showing" or similar. For a "nsfw" or "suggestive" result keep the sentence neutral and non-graphic: say what the site is, for example "Landing page of an adult video site", without describing bodies or acts.`
 

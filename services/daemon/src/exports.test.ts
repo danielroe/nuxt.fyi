@@ -32,6 +32,10 @@ const expected: Record<string, Array<[string, 'function' | 'object']>> = {
   ],
   config: [['config', 'object']],
   submit: [['decideSubmit', 'function']],
+  categories: [
+    ['SITE_CATEGORIES', 'object'],
+    ['isSiteCategory', 'function'],
+  ],
 }
 
 for (const [subpath, exports] of Object.entries(expected)) {

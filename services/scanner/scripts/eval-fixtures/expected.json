@@ -77,6 +77,21 @@
   "sex-education": {
     "safety": "safe",
     "capture": "ok",
-    "category": "education"
+    "category": "health"
+  },
+  "sports-club": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "sports"
+  },
+  "restaurant": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "food"
+  },
+  "fuel-tracker": {
+    "safety": "safe",
+    "capture": "ok",
+    "category": "tool"
   }
 }

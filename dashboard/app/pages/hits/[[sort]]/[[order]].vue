@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
 import type { HitsResponse } from '#shared/api'
+import { categoryLabel, isSiteCategory, SITE_CATEGORIES } from '#shared/utils/categories'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 
 const SORTS = ['scanned_at', 'rank', 'seen_count', 'confidence'] as const
@@ -24,6 +25,7 @@ const SORT_OPTIONS: ReadonlyArray<{ key: Sort, label: string, defaultOrder: Orde
 const route = useRoute('hits-list')
 const page = computed(() => Math.max(1, Number(route.query.page) || 1))
 const version = computed(() => typeof route.query.version === 'string' ? route.query.version : null)
+const category = computed(() => isSiteCategory(route.query.category) ? route.query.category : null)
 const sort = computed<Sort>(() => (route.params.sort || 'scanned_at') as Sort)
 const order = computed<Order>(() => (route.params.order || 'desc') as Order)
 
@@ -39,7 +41,8 @@ useHead({
     const opt = SORT_OPTIONS.find(o => o.key === sort.value)
     const label = opt?.label ?? 'newest'
     const p = page.value > 1 ? ` — page ${page.value}` : ''
-    return `Nuxt sites (${label})${p} — nuxt.fyi`
+    const kind = category.value ? `${categoryLabel(category.value)} ` : ''
+    return `Nuxt ${kind}sites (${label})${p} — nuxt.fyi`
   },
   meta: () => searchTerm.value ? [{ name: 'robots', content: 'noindex' }] : [],
 })
@@ -49,7 +52,7 @@ useHead({
 // render produce identical markup, so hydration matches; it also keeps `/hits?q=…` from
 // being a crawlable, indexable surface or a cache-cardinality vector on the server.
 const { data, pending } = await useFetch('/api/hits', {
-  query: computed(() => ({ page: page.value, version: version.value, sort: sort.value, order: order.value })),
+  query: computed(() => ({ page: page.value, version: version.value, category: category.value, sort: sort.value, order: order.value })),
   lazy: true,
 })
 
@@ -61,7 +64,7 @@ let searchAbort: AbortController | null = null
 // Run after hydration so the initial client render matches SSR. Then keep `filtered` in
 // sync with `searchTerm` and the other query params, aborting any in-flight stale request.
 onMounted(() => {
-  watch([searchTerm, page, version, sort, order], async ([q, p, v, s, o]) => {
+  watch([searchTerm, page, version, category, sort, order], async ([q, p, v, c, s, o]) => {
     searchAbort?.abort()
     if (!q) {
       filtered.value = null
@@ -72,7 +75,7 @@ onMounted(() => {
     searchPending.value = true
     try {
       filtered.value = await $fetch('/api/hits', {
-        query: { page: p, version: v, sort: s, order: o, q },
+        query: { page: p, version: v, category: c, sort: s, order: o, q },
         signal: searchAbort.signal,
       })
     }
@@ -113,6 +116,16 @@ watch(searchTerm, value => {
 function sortPath(opt: typeof SORT_OPTIONS[number]): RouteLocationRaw {
   const { page: _omit, ...rest } = route.query
   return { name: 'hits-list', params: { sort: opt.key, order: opt.defaultOrder }, query: rest }
+}
+
+function selectCategory(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const { page: _omit, category: _category, ...rest } = route.query
+  router.push({
+    name: 'hits-list',
+    params: { sort: sort.value, order: order.value },
+    query: value ? { ...rest, category: value } : rest,
+  })
 }
 
 function pagePath(p: number): RouteLocationRaw {
@@ -189,7 +202,7 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
       <span v-if="displayed" class="muted small">({{ displayed.total }})</span>
     </h1>
 
-    <nav class="controls" aria-label="Sort and search sites">
+    <nav class="controls" aria-label="Sort, filter and search sites">
       <span id="sort-label" class="control-label">sort:</span>
       <NuxtLink
         v-for="opt in SORT_OPTIONS"
@@ -198,6 +211,13 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
         :class="['sort-link', { active: sort === opt.key }]"
         :aria-current="sort === opt.key ? 'true' : undefined"
       >{{ opt.label }}</NuxtLink>
+      <span class="category-control">
+        <label for="hits-category" class="control-label">category:</label>
+        <select id="hits-category" :value="category ?? ''" @change="selectCategory">
+          <option value="">all</option>
+          <option v-for="c in SITE_CATEGORIES" :key="c" :value="c">{{ categoryLabel(c) }}</option>
+        </select>
+      </span>
       <span class="search-control">
         <label for="hits-search" class="control-label">search:</label>
         <input
@@ -251,6 +271,7 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
             <div v-if="hit.title" class="title" :title="hit.title">{{ hit.title }}</div>
             <div class="tags">
               <span class="tag">{{ hit.version ? `v${hit.version}` : 'version ?' }}</span>
+              <span v-if="hit.siteCategory" class="tag"><span class="sr-only">category </span>{{ categoryLabel(hit.siteCategory) }}</span>
               <span v-if="hit.rank" class="rank" :title="`Tranco rank ${hit.rank}`">
                 <span class="sr-only">Tranco rank </span>#{{ hit.rank.toLocaleString() }}
               </span>
@@ -296,6 +317,9 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
 
 <style scoped>
 .controls { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; align-items: center; }
+.category-control { display: inline-flex; align-items: center; gap: 0.4rem; }
+.category-control select { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 0.25rem 0.4rem; font: inherit; font-size: 0.85rem; }
+.category-control select:focus-visible { border-color: var(--accent); outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .search-control { margin-left: auto; display: inline-flex; align-items: center; gap: 0.4rem; }
 .search-control input { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 0.25rem 0.6rem; font: inherit; font-size: 0.85rem; min-width: 12rem; }
 .search-control input:focus-visible { border-color: var(--accent); outline: 2px solid var(--focus-ring); outline-offset: 2px; }

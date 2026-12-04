@@ -41,6 +41,7 @@
     "ingest-nuxt-versions": "pnpm --filter @nuxt-fyi/daemon ingest-nuxt-versions",
     "backfill-images": "pnpm --filter @nuxt-fyi/daemon backfill-images",
     "backfill-nsfw": "pnpm --filter @nuxt-fyi/daemon backfill-nsfw",
+    "backfill-categories": "pnpm --filter @nuxt-fyi/daemon backfill-categories",
     "decode-entities": "pnpm --filter @nuxt-fyi/daemon decode-entities"
   }
 }

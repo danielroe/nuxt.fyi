@@ -28,14 +28,16 @@ export interface HtmlScanResult {
  * matches `key` (case-insensitive). Accepts the `content` attribute on either side of
  * the key attribute. Returns null when no match.
  */
-function extractMeta(html: string, key: string): string | null {
+export function extractMeta(html: string, key: string): string | null {
   const k = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const content = `content\\s*=\\s*(?:"([^"]*)"|'([^']*)')`
   const patterns = [
-    new RegExp(`<meta[^>]+(?:property|name)\\s*=\\s*["']${k}["'][^>]*\\scontent\\s*=\\s*["']([^"']*)["']`, 'i'),
-    new RegExp(`<meta[^>]+content\\s*=\\s*["']([^"']*)["'][^>]*\\s(?:property|name)\\s*=\\s*["']${k}["']`, 'i'),
+    new RegExp(`<meta[^>]+(?:property|name)\\s*=\\s*["']${k}["'][^>]*\\s${content}`, 'i'),
+    new RegExp(`<meta[^>]+${content}[^>]*\\s(?:property|name)\\s*=\\s*["']${k}["']`, 'i'),
   ]
   for (const re of patterns) {
-    const m = html.match(re)?.[1]?.trim()
+    const match = html.match(re)
+    const m = (match?.[1] ?? match?.[2])?.trim()
     if (m) return m
   }
   return null
