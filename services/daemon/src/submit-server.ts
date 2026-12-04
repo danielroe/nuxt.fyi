@@ -11,9 +11,9 @@ export interface SubmitDeps {
   enqueueDetection: (domain: string) => boolean
   /** Look up an existing scan so the handler can short-circuit recently-scanned
    *  domains rather than re-queueing them. */
-  getScan: (domain: string) => ScanRow | undefined
+  getScan: (domain: string) => Promise<ScanRow | undefined>
   /** Track the submission in the `domains` table so it shows up on /recent. */
-  recordDomainSeen: (domain: string) => void
+  recordDomainSeen: (domain: string) => Promise<void>
 }
 
 export interface SubmitOk {
@@ -43,7 +43,7 @@ export interface SubmitDecision {
  * returns the HTTP status and JSON body the submit endpoint should reply with. Split
  * out from the HTTP shell so it can be exercised without spinning up a real server.
  */
-export function processSubmit(input: unknown, deps: SubmitDeps): SubmitDecision {
+export async function processSubmit(input: unknown, deps: SubmitDeps): Promise<SubmitDecision> {
   if (typeof input !== 'string' || input.length === 0) {
     return { status: 400, body: { ok: false, error: 'missing url' } }
   }
@@ -59,9 +59,9 @@ export function processSubmit(input: unknown, deps: SubmitDeps): SubmitDecision 
     return { status: 400, body: { ok: false, error: 'domain is on the global skip list' } }
   }
 
-  deps.recordDomainSeen(domain)
+  await deps.recordDomainSeen(domain)
 
-  const existing = deps.getScan(domain)
+  const existing = await deps.getScan(domain)
   if (existing && Date.now() - existing.scanned_at < config.rescanAfterMs) {
     return {
       status: 200,
@@ -170,6 +170,6 @@ async function handle(
   }
 
   const input = (body && typeof body === 'object' && 'url' in body ? (body as { url: unknown }).url : null)
-  const decision = processSubmit(input, deps)
+  const decision = await processSubmit(input, deps)
   send(res, decision.status, decision.body)
 }

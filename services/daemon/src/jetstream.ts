@@ -5,11 +5,40 @@ import type { JetstreamEvent } from './extract.ts'
 export interface JetstreamOptions {
   onEvent: (event: JetstreamEvent) => void
   signal?: AbortSignal
+  /** Cursor (microseconds) read from the database at boot, if one was stored. */
+  cursor?: number | null
+  /** Latest cursor this process has seen; preferred over `cursor` once it has one. */
+  getCursor?: () => number | null
 }
 
 const POST_COLLECTION = 'app.bsky.feed.post'
 
-export function startJetstream({ onEvent, signal }: JetstreamOptions): void {
+/** Rewind applied to any resume point, so events in flight around the previous stop aren't lost. */
+export const CURSOR_REWIND_US = 5_000_000
+
+/** Cursors older than this are ignored: replaying a day of firehose isn't worth it. */
+export const CURSOR_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+/** Resume point for a stored cursor value, or null when it is missing, unusable, or stale. */
+export function resumableCursor(saved: string | null, now = Date.now()): number | null {
+  if (saved === null) return null
+  const cursor = Number(saved)
+  if (!Number.isFinite(cursor) || cursor <= 0) return null
+  if (now - cursor / 1000 > CURSOR_MAX_AGE_MS) return null
+  return cursor
+}
+
+/** Subscription URL for a cursor in microseconds (null = live tail). */
+export function jetstreamUrl(base: string, cursor: number | null): string {
+  const url = new URL(base)
+  url.searchParams.set('wantedCollections', POST_COLLECTION)
+  if (cursor !== null) {
+    url.searchParams.set('cursor', String(Math.max(0, Math.floor(cursor) - CURSOR_REWIND_US)))
+  }
+  return url.toString()
+}
+
+export function startJetstream({ onEvent, signal, cursor = null, getCursor }: JetstreamOptions): void {
   let backoff = 1000
   let stopped = false
 
@@ -17,8 +46,7 @@ export function startJetstream({ onEvent, signal }: JetstreamOptions): void {
 
   const connect = () => {
     if (stopped) return
-    const url = new URL(config.jetstreamUrl)
-    url.searchParams.set('wantedCollections', POST_COLLECTION)
+    const url = jetstreamUrl(config.jetstreamUrl, getCursor?.() ?? cursor)
     log.info(`[jetstream] connecting to ${url}`)
 
     const ws = new WebSocket(url)

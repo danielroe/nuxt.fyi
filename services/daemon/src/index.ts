@@ -1,16 +1,16 @@
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { config } from './config.ts'
 import { log } from './log.ts'
-import { startJetstream } from './jetstream.ts'
+import { resumableCursor, startJetstream } from './jetstream.ts'
 import { extractTrigger, extractUrls } from './extract.ts'
 import { canonicalDomain, normaliseUrl, shouldSkipDomain } from './domains.ts'
 import { Queue } from './queue.ts'
+import { FirehoseBatcher } from './firehose-batcher.ts'
 import {
   getScan,
   hasReplied,
   lastVersionCheck,
   markReplySent,
+  openStore,
   pendingRepliesForDomain,
   recordCapture,
   recordDetection,
@@ -25,18 +25,9 @@ import { dispatchNotifications } from './pipeline.ts'
 import { type CaptureJob, loadQueueState, saveQueueState } from './queue-state.ts'
 import { getSelfDid } from './notify/bluesky-client.ts'
 import { replyWithScan, targetFromRow, type ReplyTarget } from './notify/bluesky-reply.ts'
-
-function runIngestScript(scriptName: string, label: string): Promise<void> {
-  const script = fileURLToPath(new URL(`../scripts/${scriptName}`, import.meta.url))
-  return new Promise((resolve) => {
-    const child = spawn('node', [script], {
-      env: { ...process.env, DATA_DIR: config.dataDir },
-      stdio: ['ignore', 'inherit', 'inherit'],
-    })
-    child.on('exit', () => resolve())
-    child.on('error', (err) => { log.warn(`[${label}] script failed to spawn`, (err as Error).message); resolve() })
-  })
-}
+import { ingestTranco } from './ingest/tranco.ts'
+import { ingestNuxtVersions } from './ingest/nuxt-versions.ts'
+import { getMeta } from './db/meta.ts'
 
 interface DetectionJob {
   domain: string
@@ -60,12 +51,26 @@ const captureQueue = new Queue<CaptureJob>(
   job => job.domain,
 )
 
+const db = await openStore()
+
 let postsSeen = 0
 let urlsSeen = 0
 let domainsEnqueued = 0
 let nuxtFound = 0
 let triggerPostsSeen = 0
 let repliesPosted = 0
+
+const batcher = new FirehoseBatcher({
+  db,
+  flushMs: config.firehoseFlushMs,
+  rescanAfterMs: config.rescanAfterMs,
+  enqueue: (domain) => {
+    if (!detectionQueue.enqueue({ domain })) return false
+    domainsEnqueued++
+    log.debug(`[queue] +${domain} (detect=${detectionQueue.size + detectionQueue.active})`)
+    return true
+  },
+})
 
 let selfDid: string | null = null
 
@@ -84,15 +89,15 @@ const REPLY_FRESHNESS_MS = Number(process.env.REPLY_FRESHNESS_MS || 24 * 60 * 60
  * the result lands. Failures leave the row pending; a later flush will retry it.
  */
 async function flushPendingReplies(domain: string): Promise<void> {
-  const pending = pendingRepliesForDomain(domain)
+  const pending = await pendingRepliesForDomain(domain)
   if (pending.length === 0) return
-  const scan = getScan(domain) ?? null
+  const scan = await getScan(domain) ?? null
   for (const row of pending) {
     const target = targetFromRow(row)
     try {
       const ok = await replyWithScan(target, domain, scan)
       if (ok) {
-        markReplySent(row.post_uri, domain)
+        await markReplySent(row.post_uri, domain)
         repliesPosted++
         log.success(`[bluesky-reply] replied to ${row.post_uri} for ${domain}`)
       }
@@ -109,13 +114,13 @@ async function flushPendingReplies(domain: string): Promise<void> {
  * already sent. On false, the caller should record a pending reply and enqueue a scan.
  */
 async function tryImmediateReply(target: ReplyTarget, domain: string, authorDid: string): Promise<boolean> {
-  const scan = getScan(domain)
+  const scan = await getScan(domain)
   if (!scan) return false
   if (Date.now() - scan.scanned_at > REPLY_FRESHNESS_MS) return false
-  if (hasReplied(target.postUri, domain)) return true
+  if (await hasReplied(target.postUri, domain)) return true
   const ok = await replyWithScan(target, domain, scan)
   if (!ok) return false
-  recordReplyRequest({
+  await recordReplyRequest({
     postUri: target.postUri,
     postCid: target.postCid,
     rootUri: target.rootUri,
@@ -123,7 +128,7 @@ async function tryImmediateReply(target: ReplyTarget, domain: string, authorDid:
     authorDid,
     domain,
   })
-  markReplySent(target.postUri, domain)
+  await markReplySent(target.postUri, domain)
   repliesPosted++
   log.success(`[bluesky-reply] replied to ${target.postUri} for ${domain} (cached scan)`)
   return true
@@ -137,7 +142,7 @@ async function tryImmediateReply(target: ReplyTarget, domain: string, authorDid:
  */
 async function handleDetection({ domain }: DetectionJob): Promise<void> {
   try {
-    const existing = getScan(domain)
+    const existing = await getScan(domain)
     if (existing && Date.now() - existing.scanned_at < config.rescanAfterMs) {
       log.debug(`[detect] ${domain} recently scanned, skipping`)
       return
@@ -148,8 +153,8 @@ async function handleDetection({ domain }: DetectionJob): Promise<void> {
     // The raw observation is history; what we store is smoothed. A previous negative
     // corroborates this one, which is what lets a genuine migration off Nuxt land
     // without a single flaky scan being able to.
-    const previousCheck = lastVersionCheck(domain)
-    recordVersionCheck({
+    const previousCheck = await lastVersionCheck(domain)
+    await recordVersionCheck({
       domain,
       isNuxt: outcome.detection.isNuxt,
       nuxtVersion: outcome.detection.nuxtVersion,
@@ -163,7 +168,7 @@ async function handleDetection({ domain }: DetectionJob): Promise<void> {
       log.warn(`[detect] ${domain} read as non-Nuxt but was ${existing?.nuxt_version ?? 'a confirmed hit'}; awaiting a second opinion`)
     }
 
-    recordDetection({
+    await recordDetection({
       domain: outcome.domain,
       isNuxt: merged.isNuxt,
       nuxtVersion: merged.nuxtVersion,
@@ -223,7 +228,7 @@ async function handleDetection({ domain }: DetectionJob): Promise<void> {
 async function handleCapture(job: CaptureJob): Promise<void> {
   try {
     const captured = await captureForDomain(job.domain, job.finalUrl, job.candidateOgImage)
-    recordCapture({
+    await recordCapture({
       domain: job.domain,
       ogImage: captured.ogImage,
       screenshotKey: captured.screenshotKey,
@@ -232,6 +237,7 @@ async function handleCapture(job: CaptureJob): Promise<void> {
       nsfwScore: captured.nsfwScore,
       nsfwCategories: captured.nsfwCategories,
       nsfwClassifiedAt: captured.nsfwClassifiedAt,
+      vision: captured.vision,
       error: captured.error,
     })
 
@@ -242,7 +248,7 @@ async function handleCapture(job: CaptureJob): Promise<void> {
 
     // Notifications need the full scan outcome shape; reconstruct from the persisted
     // detection row + the fresh capture result so the embed has both halves.
-    const stored = getScan(job.domain)
+    const stored = await getScan(job.domain)
     if (!stored || !stored.is_nuxt) return
     await dispatchNotifications({
       domain: job.domain,
@@ -267,6 +273,7 @@ async function handleCapture(job: CaptureJob): Promise<void> {
       nsfwScore: captured.nsfwScore,
       nsfwCategories: captured.nsfwCategories,
       nsfwClassifiedAt: captured.nsfwClassifiedAt,
+      vision: captured.vision,
       redirectedTo: stored.redirected_to,
       error: captured.error ?? stored.error,
     })
@@ -283,7 +290,10 @@ function parseSignals(raw: string): Array<{ name: string, weight: number, detail
 
 /**
  * Restore pending work from the previous shutdown's snapshot file (if any). Runs before
- * Jetstream so we don't race new domains against the saved set; idempotent against\n * concurrent jetstream events too because `Queue.enqueue` dedupes by key. Capture jobs\n * land directly on the capture queue (they already passed detection last time round).\n */
+ * Jetstream so we don't race new domains against the saved set; idempotent against
+ * concurrent jetstream events too because `Queue.enqueue` dedupes by key. Capture jobs
+ * land directly on the capture queue (they already passed detection last time round).
+ */
 function restoreQueues(): void {
   const state = loadQueueState()
   if (!state) return
@@ -331,8 +341,13 @@ function domainsFromUrls(urls: string[]): Set<string> {
   return out
 }
 
+const savedCursor = resumableCursor(await getMeta(db, 'jetstream_cursor'))
+log.info(`[jetstream] resuming from ${savedCursor === null ? 'the live tail' : new Date(savedCursor / 1000).toISOString()}`)
+
 startJetstream({
   signal: controller.signal,
+  cursor: savedCursor,
+  getCursor: () => batcher.latestCursor(),
   onEvent: (event) => {
     const record = event.commit?.record
     if (!record) return
@@ -343,14 +358,9 @@ startJetstream({
 
     const domainsInPost = domainsFromUrls(urls)
 
+    // Writes and per-domain queue decisions are batched; `record` only touches memory.
     for (const domain of domainsInPost) {
-      recordDomainSeen(domain)
-      const existing = getScan(domain)
-      if (existing && Date.now() - existing.scanned_at < config.rescanAfterMs) continue
-      if (detectionQueue.enqueue({ domain })) {
-        domainsEnqueued++
-        log.debug(`[queue] +${domain} (detect=${detectionQueue.size + detectionQueue.active})`)
-      }
+      batcher.record(domain, event.time_us)
     }
 
     // User-requested replies: posts that @-mention our bot account get a per-domain reply
@@ -386,14 +396,14 @@ async function handleTrigger(
     rootUri: post.rootUri,
     rootCid: post.rootCid,
   }
-  if (hasReplied(post.uri, domain)) return
+  if (await hasReplied(post.uri, domain)) return
   try {
     if (await tryImmediateReply(target, domain, post.authorDid)) return
   }
   catch (err) {
     log.error(`[trigger] immediate reply failed for ${domain}:`, (err as Error).message)
   }
-  recordReplyRequest({
+  await recordReplyRequest({
     postUri: post.uri,
     postCid: post.cid,
     rootUri: post.rootUri,
@@ -433,6 +443,11 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(statsInterval)
   controller.abort()
   if (submitServer) submitServer.close()
+  batcher.stop()
+
+  // The last batch is written before the drain so the cursor and sighting counts reflect
+  // everything this process saw.
+  await batcher.drain()
 
   // Snapshot pending work before drain so a fast Fly deploy can pick it back up next
   // boot. In-flight jobs aren't saved here; they get the drain timeout to finish, and
@@ -453,6 +468,7 @@ async function shutdown(signal: string): Promise<void> {
   else {
     log.warn(`[shutdown] drain timed out after ${drainTimeoutMs}ms; detect.active=${detectionQueue.active} capture.active=${captureQueue.active}`)
   }
+  await db.close()
   process.exit(0)
 }
 
@@ -460,14 +476,16 @@ process.on('SIGINT', () => void shutdown('SIGINT'))
 process.on('SIGTERM', () => void shutdown('SIGTERM'))
 process.on('unhandledRejection', (err) => log.error('[unhandledRejection]', err))
 
-// Tranco ranks + npm-published Nuxt versions on boot and every 24h. Failure is non-fatal;
-// the previous day's data remains in the tables.
+// Tranco ranks + npm-published Nuxt versions on boot and every 24h, in-process. Each
+// ingest skips itself when the stored copy is less than 20 hours old, so a crash loop of
+// restarts doesn't re-download the list. Failure is non-fatal; the previous day's data
+// remains in the tables.
 const DAILY_MS = 24 * 60 * 60 * 1000
 async function refreshDailyData(): Promise<void> {
-  await Promise.all([
-    runIngestScript('ingest-tranco.mjs', 'tranco'),
-    runIngestScript('ingest-nuxt-versions.mjs', 'nuxt-versions'),
-  ])
+  const results = await Promise.allSettled([ingestTranco(db), ingestNuxtVersions(db)])
+  for (const result of results) {
+    if (result.status === 'rejected') log.warn('[ingest] daily refresh failed:', (result.reason as Error).message)
+  }
 }
 void refreshDailyData()
 setInterval(() => void refreshDailyData(), DAILY_MS)

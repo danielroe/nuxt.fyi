@@ -12,6 +12,14 @@ const CARD_TITLE_MAX = 300
 const CARD_DESC_MAX = 1000
 
 /**
+ * True while the minimum gap since the last successful post hasn't elapsed. A channel
+ * with no posted rows at all (`lastPostedAt` 0) is never limited.
+ */
+export function isRateLimited(lastPostedAt: number, now: number, minIntervalMs: number): boolean {
+  return now - lastPostedAt < minIntervalMs
+}
+
+/**
  * Post text is just "Nuxt v<version>" when we know it, otherwise empty. The card carries
  * the title/description/thumbnail; the post text only needs to disambiguate when there's
  * something the card can't say (i.e. the precise Nuxt version).
@@ -31,10 +39,12 @@ export async function notifyBluesky(outcome: ScanOutcome): Promise<boolean> {
   const a = await getAgent()
   if (!a) return false
 
-  // Rate limit tracked via the notifications table so it survives restarts.
-  const since = Date.now() - lastNotifiedAt('bluesky')
-  if (since < config.bluesky.minIntervalMs) {
-    const wait = Math.ceil((config.bluesky.minIntervalMs - since) / 1000)
+  // Rate limit tracked via the notifications table so it survives restarts. Only posted
+  // rows count: a claim taken by the current run must not throttle it.
+  const lastPostedAt = await lastNotifiedAt('bluesky')
+  const now = Date.now()
+  if (isRateLimited(lastPostedAt, now, config.bluesky.minIntervalMs)) {
+    const wait = Math.ceil((config.bluesky.minIntervalMs - (now - lastPostedAt)) / 1000)
     log.debug(`[bluesky] rate-limited, ${wait}s until next post; skipping ${outcome.domain}`)
     return false
   }

@@ -13,7 +13,7 @@
 import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
 import { DAY_MS, deriveHistory } from '../history.ts'
-import { bootstrapObservations, countPendingBootstrap, listObservations, listPendingBootstrapObservations, replaceDerivedHistory } from '../store.ts'
+import { bootstrapObservations, countPendingBootstrap, listObservations, listPendingBootstrapObservations, openStore, replaceDerivedHistory } from '../store.ts'
 
 const USAGE = `usage: build-history [--interval-days N] [--no-bootstrap] [--dry-run]
 
@@ -48,24 +48,28 @@ if (!Number.isFinite(intervalDays) || intervalDays <= 0) {
 let seeded = 0
 /** In dry-run the seed rows aren't written, so they're merged in memory instead;
  *  otherwise the derivation below would report the shape of the un-seeded log. */
-let pendingObservations: ReturnType<typeof listPendingBootstrapObservations> = []
+let pendingObservations: Awaited<ReturnType<typeof listPendingBootstrapObservations>> = []
+
+const db = await openStore()
 
 if (!values['no-bootstrap']) {
   if (values['dry-run']) {
-    seeded = countPendingBootstrap()
-    pendingObservations = listPendingBootstrapObservations()
+    seeded = await countPendingBootstrap()
+    pendingObservations = await listPendingBootstrapObservations()
   }
   else {
-    seeded = bootstrapObservations()
+    seeded = await bootstrapObservations()
   }
   log.info(`[history] seeded ${seeded} observation(s) from existing scans${values['dry-run'] ? ' (dry-run, merged in memory only)' : ''}`)
 }
 
-const observations = [...listObservations(), ...pendingObservations]
+const observations = [...await listObservations(), ...pendingObservations]
   .sort((a, b) => a.checked_at - b.checked_at || a.domain.localeCompare(b.domain))
 const { snapshots, events } = deriveHistory(observations, intervalDays * DAY_MS)
 
-if (!values['dry-run']) replaceDerivedHistory(snapshots, events)
+if (!values['dry-run']) await replaceDerivedHistory(snapshots, events)
+
+await db.close()
 
 const byKind = events.reduce<Record<string, number>>((acc, e) => {
   acc[e.kind] = (acc[e.kind] ?? 0) + 1

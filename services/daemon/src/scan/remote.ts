@@ -9,6 +9,21 @@ import { log } from '../log.ts'
  * `imageKey: null` and the scan continues with the og:image as the only image source.
  */
 
+export type CaptureQuality = 'ok' | 'cookie-wall' | 'bot-challenge' | 'error-page' | 'blank' | 'parked' | 'login-wall' | 'overlay'
+
+export type SiteCategory = 'portfolio' | 'agency' | 'ecommerce' | 'saas' | 'docs' | 'blog' | 'news' | 'community' | 'event' | 'education' | 'government' | 'nonprofit' | 'personal' | 'other'
+
+/** Structured reading of the captured screenshot, produced by the scanner's vision model. */
+export interface VisionResult {
+  /** AI Gateway model id that produced this result, e.g. 'google/gemini-3.5-flash-lite'. */
+  model: string
+  safety: 'safe' | 'suggestive' | 'nsfw'
+  capture: CaptureQuality
+  category: SiteCategory
+  /** Plain-text description suitable for image alt text. Max 300 characters. */
+  altText: string
+}
+
 export interface RemoteCaptureResult {
   imageKey: string | null
   imageUrl: string | null
@@ -21,6 +36,8 @@ export interface RemoteCaptureResult {
     score: number | null
     categories: Record<string, unknown>
   } | null
+  /** Absent from older scanner builds. */
+  vision?: VisionResult | null
   error: string | null
 }
 

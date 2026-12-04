@@ -1,0 +1,199 @@
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createTestDb } from './db/test-db.ts'
+import { isRateLimited } from './notify/bluesky.ts'
+import { config } from './config.ts'
+import type { Db } from './db/client.ts'
+
+let store: typeof import('./store.ts')
+let db: Db
+
+before(async () => {
+  db = await createTestDb()
+  store = await import('./store.ts')
+  store.setDb(db)
+})
+
+after(async () => {
+  await db.close()
+})
+
+test('a claim is exclusive and reads as notified', async () => {
+  assert.equal(await store.claimNotification('claim.example', 'discord'), true)
+  assert.equal(await store.claimNotification('claim.example', 'discord'), false)
+  assert.equal(await store.hasNotified('claim.example', 'discord'), true)
+})
+
+test('a claim on its own is not a post', async () => {
+  await store.claimNotification('unposted.example', 'bluesky-claim')
+  assert.equal(await store.lastNotifiedAt('bluesky-claim'), 0)
+})
+
+test('posting stamps posted_at, which is what lastNotifiedAt reads', async () => {
+  await store.claimNotification('posted.example', 'bluesky-post')
+  assert.equal(await store.lastNotifiedAt('bluesky-post'), 0)
+  await store.markNotificationPosted('posted.example', 'bluesky-post')
+  const at = await store.lastNotifiedAt('bluesky-post')
+  assert.ok(at > 0)
+})
+
+test('the bluesky interval gate ignores a channel that has only claims', async () => {
+  await store.claimNotification('gated.example', 'bluesky-gate')
+  const since = await store.lastNotifiedAt('bluesky-gate')
+  assert.equal(isRateLimited(since, Date.now(), config.bluesky.minIntervalMs), false)
+})
+
+test('releasing a claim frees the domain for another attempt', async () => {
+  await store.claimNotification('release.example', 'discord')
+  await store.releaseNotificationClaim('release.example', 'discord')
+  assert.equal(await store.hasNotified('release.example', 'discord'), false)
+  assert.equal(await store.claimNotification('release.example', 'discord'), true)
+})
+
+test('releasing does not delete a successful post', async () => {
+  await store.claimNotification('keep.example', 'discord')
+  await store.markNotificationPosted('keep.example', 'discord')
+  await store.releaseNotificationClaim('keep.example', 'discord')
+  assert.equal(await store.hasNotified('keep.example', 'discord'), true)
+})
+
+test('re-observing the same state bumps observations on the same row', async () => {
+  const input = {
+    domain: 'stable.example',
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    outcome: 'ok' as const,
+    blockSignal: null,
+  }
+  await store.recordVersionCheck(input)
+  await store.recordVersionCheck(input)
+  const row = await store.lastVersionCheck('stable.example')
+  assert.equal(row!.observations, 2)
+  assert.ok(row!.id > 0)
+  const count = await db.one<{ c: number }>(
+    'SELECT COUNT(*) AS c FROM version_checks WHERE domain = $1',
+    ['stable.example'],
+  )
+  assert.equal(count!.c, 1)
+})
+
+test('a changed state appends a new row', async () => {
+  await store.recordVersionCheck({
+    domain: 'changed.example',
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    outcome: 'ok',
+    blockSignal: null,
+    checkedAt: 1_000,
+  })
+  await store.recordVersionCheck({
+    domain: 'changed.example',
+    isNuxt: false,
+    nuxtVersion: null,
+    outcome: 'ok',
+    blockSignal: null,
+    checkedAt: 2_000,
+  })
+  const count = await db.one<{ c: number }>(
+    'SELECT COUNT(*) AS c FROM version_checks WHERE domain = $1',
+    ['changed.example'],
+  )
+  assert.equal(count!.c, 2)
+  assert.equal((await store.lastVersionCheck('changed.example'))!.is_nuxt, 0)
+})
+
+test('recordDomainSeen counts repeat sightings', async () => {
+  await store.recordDomainSeen('seen.example')
+  await store.recordDomainSeen('seen.example')
+  const row = await db.one<{ seen_count: number }>(
+    'SELECT seen_count FROM domains WHERE domain = $1',
+    ['seen.example'],
+  )
+  assert.equal(row!.seen_count, 2)
+})
+
+test('detection, capture and vision writes share one row without clobbering each other', async () => {
+  await store.recordDetection({
+    domain: 'vision.example',
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    confidence: 10,
+    signals: '[{"name":"html"}]',
+    finalUrl: 'https://vision.example/',
+    title: 'Vision',
+    ogImage: null,
+    redirectedTo: null,
+    error: 'detect-warn',
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: 'vercel',
+    hostingCdn: 'cloudflare',
+  })
+  await store.recordCapture({
+    domain: 'vision.example',
+    ogImage: 'https://vision.example/og.png',
+    screenshotKey: '/shots/vision.jpg',
+    ogImageKey: '/og/vision.jpg',
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1234,
+    error: null,
+    vision: { model: 'gemini', safety: 'safe', capture: 'ok', category: 'saas', altText: 'A SaaS landing page' },
+  })
+  await store.recordNsfwClassification({
+    domain: 'vision.example',
+    nsfwLabel: 'suggestive',
+    nsfwScore: 0.7,
+    nsfwCategories: '{"Sexy":0.7}',
+    vision: null,
+  })
+
+  const row = await store.getScan('vision.example')
+  assert.equal(row?.alt_text, 'A SaaS landing page')
+  assert.equal(row?.capture_quality, 'ok')
+  assert.equal(row?.site_category, 'saas')
+  assert.equal(row?.vision_model, 'gemini')
+  assert.equal(row?.nsfw_label, 'suggestive')
+  assert.equal(row?.nsfw_score, 0.7)
+  assert.equal(row?.error, 'detect-warn')
+  assert.equal(row?.hosting_platform, 'vercel')
+})
+
+test('bootstrapObservations, replaceDerivedHistory and the history readers round-trip', async () => {
+  await store.recordDetection({
+    domain: 'hist.example',
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    confidence: 10,
+    signals: '[]',
+    finalUrl: 'https://hist.example/',
+    title: null,
+    ogImage: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+
+  assert.ok(await store.bootstrapObservations() >= 1)
+  assert.equal(await store.bootstrapObservations(), 0)
+  const seeded = await db.one<{ nuxt_version: string }>(
+    'SELECT nuxt_version FROM version_checks WHERE domain = $1',
+    ['hist.example'],
+  )
+  assert.equal(seeded?.nuxt_version, '4.0.0')
+
+  await store.replaceDerivedHistory(
+    [{ taken_at: 1000, label: '4.0.0', count: 1 }],
+    [{ domain: 'hist.example', at: 1000, kind: 'adopted', from_version: null, to_version: '4.0.0' }],
+  )
+  assert.deepEqual(await store.listSnapshots(), [{ taken_at: 1000, label: '4.0.0', count: 1 }])
+  assert.deepEqual(await store.listRecentEvents(['adopted', 'departed'], 5), [
+    { domain: 'hist.example', at: 1000, kind: 'adopted', from_version: null, to_version: '4.0.0' },
+  ])
+})

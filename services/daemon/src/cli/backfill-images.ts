@@ -26,7 +26,7 @@ import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
 import { scanDomain } from '../scan/index.ts'
 import { persistOutcome } from '../pipeline.ts'
-import { db } from '../store.ts'
+import { openStore } from '../store.ts'
 
 const { values } = parseArgs({
   options: {
@@ -55,13 +55,15 @@ const where = `
   )
 `
 
-const rows = db.prepare(`
+const db = await openStore()
+
+const rows = await db.query<CandidateRow>(`
   SELECT domain, screenshot_key, og_image_key, og_image
   FROM scans
   WHERE ${where}
   ORDER BY scanned_at DESC
-  ${LIMIT ? 'LIMIT ?' : ''}
-`).all(...(LIMIT ? [LIMIT] : [])) as unknown as CandidateRow[]
+  ${LIMIT ? 'LIMIT $1' : ''}
+`, LIMIT ? [LIMIT] : [])
 
 log.info(`[backfill-images] ${rows.length} row(s) to process (concurrency=${CONCURRENCY}${DRY_RUN ? ', dry-run' : ''})`)
 
@@ -76,7 +78,7 @@ async function processRow(row: CandidateRow): Promise<void> {
   }
   try {
     const outcome = await scanDomain(row.domain)
-    persistOutcome(outcome)
+    await persistOutcome(outcome)
     if (outcome.error) {
       log.warn(`[backfill-images] ${row.domain}: ${outcome.error}`)
       failures++
@@ -110,6 +112,8 @@ for (let i = 0; i < CONCURRENCY; i++) {
   })())
 }
 await Promise.all(workers)
+
+await db.close()
 
 log.success(`[backfill-images] done. success=${success} failures=${failures}`)
 process.exit(failures > 0 ? 1 : 0)

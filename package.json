@@ -31,6 +31,8 @@
     "build-history": "pnpm --filter @nuxt-fyi/daemon build-history",
     "stats": "pnpm --filter @nuxt-fyi/daemon stats",
     "status": "pnpm --filter @nuxt-fyi/daemon status",
+    "db:migrate": "pnpm --filter @nuxt-fyi/daemon db:migrate",
+    "import-sqlite": "pnpm --filter @nuxt-fyi/daemon import-sqlite",
     "test": "pnpm -r --workspace-concurrency=1 test",
     "test:types": "pnpm -r test:types",
     "install-extension": "pnpm --filter @nuxt-fyi/scanner install-extension",

@@ -39,10 +39,10 @@ RUN npm install -g pnpm@12.15.0
 
 COPY --from=daemon-deploy /deploy/daemon/ ./
 
-# curl/unzip stay for the runtime Tranco/nuxt-versions ingest; sqlite3 for ad-hoc
-# queries against /data/nuxt-fyi.db over `fly ssh console`.
+# ca-certificates only: the runtime needs no database client or download tools, since
+# ingest runs in-process over fetch and Postgres is reached over the network.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl unzip sqlite3 \
+ && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 # Nitro's standalone output bundles its own node_modules; no install needed at runtime.

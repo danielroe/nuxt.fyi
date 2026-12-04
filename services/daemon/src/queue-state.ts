@@ -13,8 +13,8 @@ import { log } from './log.ts'
  * carry enough state to skip straight to the scanner+ImageKit work. All daemon writes
  * are idempotent so duplicate processing across a flaky save/load is harmless.
  *
- * State file lives on the Fly volume (next to the SQLite db) so it survives container
- * restarts. Atomic write via tmp + rename guards against partial files from kill -9.
+ * State file lives on the Fly volume so it survives container restarts. Atomic write via
+ * tmp + rename guards against partial files from kill -9.
  */
 
 const STATE_VERSION = 1

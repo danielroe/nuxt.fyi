@@ -11,7 +11,12 @@ function bool(value: string | undefined): boolean {
 }
 
 export const config = {
+  /** Postgres connection string. Neon in production, a local Postgres (or a Neon branch) in
+   *  development. */
+  databaseUrl: process.env.DATABASE_URL || '',
   jetstreamUrl: process.env.JETSTREAM_URL || 'wss://jetstream2.us-east.bsky.network/subscribe',
+  /** How often the firehose batcher writes its accumulated domains and cursor. */
+  firehoseFlushMs: num(process.env.FIREHOSE_FLUSH_MS, 2000),
   discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || '',
   /**
    * Concurrency for detection jobs (HTML fetch + endpoint probes + JS scan). All I/O-
@@ -25,9 +30,7 @@ export const config = {
    */
   captureConcurrency: num(process.env.CAPTURE_CONCURRENCY, 4),
   rescanAfterMs: num(process.env.RESCAN_AFTER_MS, 30 * 24 * 60 * 60 * 1000),
-  // Defaults point at the repo-root `data/` directory, two levels up from this package
-  // (`services/daemon/`). The dashboard's default resolves to the same path from its own
-  // location so both processes share the SQLite db out of the box.
+  /** Directory for the queue-state snapshot written on shutdown. */
   dataDir: resolve(process.env.NUXT_DATA_DIR || '../../data'),
   verbose: bool(process.env.VERBOSE),
   scanner: {

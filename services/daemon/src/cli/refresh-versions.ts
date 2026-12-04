@@ -3,7 +3,7 @@
  * Corpus-wide Nuxt version refresh. Detection only: 1-3 plain HTTP requests per domain
  * (HTML fetch, endpoint probes, entry-chunk grep), no Chromium, no screenshots, no
  * notifications. Designed to be invoked over `fly ssh console` like the rescan CLI;
- * shares the daemon's SQLite database WAL-safely.
+ * shares the daemon's Postgres database.
  *
  * Every attempt is appended to `version_checks` (including blocked and errored ones) so
  * adoption is chartable over time. Writes to `scans` are deliberately conservative,
@@ -17,7 +17,7 @@
 import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
 import { detectDomain } from '../scan/index.ts'
-import { lastVersionCheck, listRefreshCandidates, recordDetection, recordVersionCheck } from '../store.ts'
+import { lastVersionCheck, listRefreshCandidates, openStore, recordDetection, recordVersionCheck } from '../store.ts'
 import { mergeDetection } from '../detection-state.ts'
 
 const USAGE = `usage: refresh-versions [--all | --blocked | --errored] [--concurrency N] [--limit N] [--dry-run] [--verbose]
@@ -66,7 +66,9 @@ if (!Number.isInteger(concurrency) || concurrency < 1) fail('--concurrency must 
 const limit = values.limit ? Number(values.limit) : Infinity
 if (values.limit && (!Number.isInteger(limit) || limit < 1)) fail('--limit must be a positive integer')
 
-const candidates = listRefreshCandidates({ nuxtOnly: !values.all, blockedOnly: values.blocked, erroredOnly: values.errored })
+const db = await openStore()
+
+const candidates = (await listRefreshCandidates({ nuxtOnly: !values.all, blockedOnly: values.blocked, erroredOnly: values.errored }))
   .slice(0, limit === Infinity ? undefined : limit)
 
 log.info(`[refresh] ${candidates.length} domain(s) to check (concurrency=${concurrency}${values['dry-run'] ? ', dry-run' : ''})`)
@@ -81,10 +83,10 @@ async function refresh(candidate: (typeof candidates)[number]): Promise<void> {
   const { domain } = candidate
   try {
     const wasNuxt = candidate.is_nuxt === 1
-    const previousCheck = lastVersionCheck(domain)
+    const previousCheck = await lastVersionCheck(domain)
     const outcome = await detectDomain(domain, { deepVersionScan: wasNuxt && !!candidate.nuxt_version })
     if (!values['dry-run']) {
-      recordVersionCheck({
+      await recordVersionCheck({
         domain,
         isNuxt: outcome.detection.isNuxt,
         nuxtVersion: outcome.detection.nuxtVersion,
@@ -135,7 +137,7 @@ async function refresh(candidate: (typeof candidates)[number]): Promise<void> {
     }
 
     if (!values['dry-run']) {
-      recordDetection({
+      await recordDetection({
         domain: outcome.domain,
         isNuxt: merged.isNuxt,
         nuxtVersion: nextVersion,
@@ -170,6 +172,8 @@ async function worker(): Promise<void> {
   }
 }
 await Promise.all(Array.from({ length: Math.min(concurrency, candidates.length) }, worker))
+
+await db.close()
 
 process.stdout.write(`${JSON.stringify({
   checked: candidates.length,

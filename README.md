@@ -16,9 +16,9 @@ The [public dashboard](https://nuxt.fyi/) shows everything that's been detected,
 - Screenshots taken in a persistent Chromium context, with layered cookie-banner suppression (GTM consent cookie, CSS overlay, and a pinned [`I-Still-Dont-Care-About-Cookies`](https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies) extension)
 - Discord + Bluesky notifications with rate-limit-aware posting
 - @-mention triggered replies: tag the bot on Bluesky with a URL and it replies with the scan result + screenshot, scanning on the spot if it's a domain we haven't seen yet
-- Nuxt 4 dashboard reading the same SQLite database read-only
-- Runs on a single [Fly.io](https://fly.io/) machine; daemon and dashboard share one volume
-- Node 24+ only: native TS execution, `node:sqlite`, global `fetch` and `WebSocket`
+- Nuxt 4 dashboard reading the same Postgres database
+- Runs on a single [Fly.io](https://fly.io/) machine; the data lives in Neon Postgres
+- Node 24+ only: native TS execution, global `fetch` and `WebSocket`
 
 ## Try it out locally
 
@@ -26,10 +26,12 @@ You will need a [Discord webhook URL](https://support.discord.com/hc/en-us/artic
 
 ```bash
 cp .env.example .env
-# edit .env, set DISCORD_WEBHOOK_URL (and BLUESKY_* if you want)
+# edit .env: set DATABASE_URL (a Neon dev branch, or any Postgres you have) and
+# DISCORD_WEBHOOK_URL (and BLUESKY_* if you want)
 
 npm install -g pnpm
 pnpm install
+pnpm db:migrate
 pnpm install-extension
 pnpm --filter @nuxt-fyi/scanner exec playwright install chromium
 
@@ -99,7 +101,8 @@ relabel historical rows.
 Three processes split across two Fly apps:
 
 - `nuxt-fyi` (this `fly.toml`): daemon (Jetstream consumer + detection) and dashboard
-  (Nuxt 4) in one container, sharing the SQLite volume at `/data`.
+  (Nuxt 4) in one container. Both read and write the same Postgres database; the Fly
+  volume keeps only the queue-state snapshot written on shutdown.
 - `nuxt-fyi-scanner` (`fly.scanner.toml`): Nitro v3 service that owns Playwright + the
   screenshot half of the ImageKit upload. No public ingress; daemon reaches it on
   `nuxt-fyi-scanner.internal:3000` via Fly's 6PN private networking. Stays always-on at
@@ -109,6 +112,20 @@ Three processes split across two Fly apps:
 The daemon talks to the scanner via an authenticated HTTP call (`SCANNER_TOKEN` shared
 secret). Scanner outages degrade quality (no screenshot) but don't break the pipeline:
 the og:image is still uploaded and the hit is still recorded + posted.
+
+## Database
+
+Scans, domains, history and the notification ledger live in Postgres (Neon in production,
+reached through `DATABASE_URL`). The schema is versioned:
+
+- Numbered SQL files live in `services/daemon/src/db/migrations/`. The daemon applies any
+  pending ones at boot, and `pnpm db:migrate` does the same against `DATABASE_URL`.
+- `pnpm import-sqlite /path/to/nuxt-fyi.db` copies an old SQLite database into
+  `DATABASE_URL`. It is chunked and idempotent, skips `tranco_rank` (re-ingested), and
+  prints per-table source and destination counts.
+- Tranco ranks and the published Nuxt version list are refreshed in-process at boot and
+  every 24h. `pnpm ingest-tranco` and `pnpm ingest-nuxt-versions` do the same by hand;
+  `--force` ignores the 20-hour freshness window.
 
 ## Image hosting
 

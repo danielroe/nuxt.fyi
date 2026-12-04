@@ -9,7 +9,7 @@
  */
 import { parseArgs } from 'node:util'
 import { config } from '../config.ts'
-import { db } from '../store.ts'
+import { openStore } from '../store.ts'
 
 const USAGE = `usage: status [--json] <domain>`
 
@@ -57,19 +57,22 @@ interface DomainRow {
 }
 interface NotificationRow { channel: string, posted_at: number }
 
-const scan = db.prepare(`SELECT * FROM scans WHERE domain = ?`).get(domain) as unknown as ScanRow | undefined
-const seen = db.prepare(`SELECT first_seen_at, last_seen_at, seen_count FROM domains WHERE domain = ?`).get(domain) as unknown as DomainRow | undefined
-const notifications = db.prepare(`SELECT channel, posted_at FROM notifications WHERE domain = ? ORDER BY posted_at`).all(domain) as unknown as NotificationRow[]
-// tranco_rank is populated by `pnpm ingest-tranco` and may not exist in a fresh dev db.
-let rank: number | null = null
-try {
-  rank = (db.prepare(
-    `SELECT rank FROM tranco_rank WHERE domain = ? OR domain = REPLACE(?, 'www.', '') LIMIT 1`,
-  ).get(domain, domain) as { rank: number } | undefined)?.rank ?? null
-}
-catch (err) {
-  if (!/no such table/i.test((err as Error).message)) throw err
-}
+const db = await openStore()
+
+const scan = await db.one<ScanRow>(`SELECT * FROM scans WHERE domain = $1`, [domain])
+const seen = await db.one<DomainRow>(
+  `SELECT first_seen_at, last_seen_at, seen_count FROM domains WHERE domain = $1`,
+  [domain],
+)
+const notifications = await db.query<NotificationRow>(
+  `SELECT channel, posted_at FROM notifications WHERE domain = $1 AND posted_at IS NOT NULL ORDER BY posted_at`,
+  [domain],
+)
+const rankRow = await db.one<{ rank: number }>(
+  `SELECT rank FROM tranco_rank WHERE domain = $1 OR domain = REPLACE($1, 'www.', '') LIMIT 1`,
+  [domain],
+)
+const rank: number | null = rankRow?.rank ?? null
 
 if (!scan && !seen) {
   process.stderr.write(`no record for ${domain}\n`)
@@ -78,6 +81,7 @@ if (!scan && !seen) {
 
 if (values.json) {
   process.stdout.write(`${JSON.stringify({ domain, scan, seen, notifications, rank }, null, 2)}\n`)
+  await db.close()
   process.exit(0)
 }
 
@@ -180,3 +184,5 @@ if (notifications.length > 0) {
 }
 
 process.stdout.write('\n')
+
+await db.close()

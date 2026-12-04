@@ -1,28 +1,10 @@
 #!/usr/bin/env node
-import { DatabaseSync } from 'node:sqlite'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { config } from '../config.ts'
+import { openStore } from '../store.ts'
 
-
-const dbPath = join(config.dataDir, 'nuxt-fyi.db')
-if (!existsSync(dbPath)) {
-  console.error(`no database at ${dbPath} - run \`pnpm start\` first`)
-  process.exit(1)
-}
-
-const db = new DatabaseSync(dbPath, { readOnly: true })
+const db = await openStore()
 
 interface CountRow { c: number }
-interface ScanRow {
-  domain: string
-  confidence: number
-  nuxt_version: string | null
-  signals: string
-  title: string | null
-  scanned_at: number
-  is_nuxt: number
-}
 interface SignalListRow { signals: string }
 interface RecentRow {
   domain: string
@@ -35,8 +17,8 @@ interface NotifRow { domain: string, posted_at: number, channel: string }
 interface ErrRow { domain: string, error: string }
 interface SeenRow { domain: string, seen_count: number }
 
-function count(sql: string): number {
-  return (db.prepare(sql).get() as unknown as CountRow).c
+async function count(sql: string): Promise<number> {
+  return (await db.one<CountRow>(sql))?.c ?? 0
 }
 
 function fmtTime(ms: number): string {
@@ -56,16 +38,16 @@ function fmtAge(ms: number): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
-const domains = count('SELECT COUNT(*) AS c FROM domains')
-const scans = count('SELECT COUNT(*) AS c FROM scans')
-const nuxtHits = count('SELECT COUNT(*) AS c FROM scans WHERE is_nuxt = 1')
-const errors = count('SELECT COUNT(*) AS c FROM scans WHERE error IS NOT NULL')
-const notified = count('SELECT COUNT(*) AS c FROM notifications')
-const pendingScan = count(`
+const domains = await count('SELECT COUNT(*) AS c FROM domains')
+const scans = await count('SELECT COUNT(*) AS c FROM scans')
+const nuxtHits = await count('SELECT COUNT(*) AS c FROM scans WHERE is_nuxt = 1')
+const errors = await count('SELECT COUNT(*) AS c FROM scans WHERE error IS NOT NULL')
+const notified = await count('SELECT COUNT(*) AS c FROM notifications WHERE posted_at IS NOT NULL')
+const pendingScan = await count(`
   SELECT COUNT(*) AS c FROM domains d
   WHERE NOT EXISTS (SELECT 1 FROM scans s WHERE s.domain = d.domain)
 `)
-const dueForRescan = count(`
+const dueForRescan = await count(`
   SELECT COUNT(*) AS c FROM scans
   WHERE scanned_at < ${Date.now() - config.rescanAfterMs}
 `)
@@ -80,15 +62,15 @@ console.log(`  Nuxt confirmed:     ${nuxtHits.toLocaleString()}`)
 console.log(`  Discord notified:   ${notified.toLocaleString()}`)
 
 if (nuxtHits > 0) {
-  const versionRows = db.prepare(`
+  const versionRows = await db.query<{ v: string, c: number }>(`
     SELECT COALESCE(nuxt_version, 'unknown') AS v, COUNT(*) AS c
     FROM scans WHERE is_nuxt = 1
     GROUP BY v ORDER BY c DESC
-  `).all() as Array<{ v: string, c: number }>
+  `)
   console.log('\n  versions:')
   for (const r of versionRows) console.log(`    ${r.v.padEnd(12)} ${r.c}`)
 
-  const sigRows = db.prepare(`SELECT signals FROM scans WHERE is_nuxt = 1`).all() as unknown as SignalListRow[]
+  const sigRows = await db.query<SignalListRow>(`SELECT signals FROM scans WHERE is_nuxt = 1`)
   const sigCounts = new Map<string, number>()
   for (const row of sigRows) {
     for (const s of JSON.parse(row.signals) as Array<{ name: string }>) {
@@ -100,11 +82,11 @@ if (nuxtHits > 0) {
     console.log(`    ${name.padEnd(36)} ${c}`)
   }
 
-  const recent = db.prepare(`
+  const recent = await db.query<RecentRow>(`
     SELECT domain, confidence, nuxt_version, title, scanned_at
     FROM scans WHERE is_nuxt = 1
     ORDER BY scanned_at DESC LIMIT 10
-  `).all() as unknown as RecentRow[]
+  `)
   console.log('\n  most recent Nuxt hits:')
   for (const r of recent) {
     const v = r.nuxt_version ? `v${r.nuxt_version}` : '?'
@@ -113,9 +95,10 @@ if (nuxtHits > 0) {
 }
 
 if (notified > 0) {
-  const notif = db.prepare(`
-    SELECT domain, posted_at, channel FROM notifications ORDER BY posted_at DESC LIMIT 5
-  `).all() as unknown as NotifRow[]
+  const notif = await db.query<NotifRow>(`
+    SELECT domain, posted_at, channel FROM notifications
+    WHERE posted_at IS NOT NULL ORDER BY posted_at DESC LIMIT 5
+  `)
   console.log('\n  recently notified:')
   for (const n of notif) {
     console.log(`    ${fmtAge(n.posted_at).padEnd(8)} ${n.channel.padEnd(8)} ${n.domain}`)
@@ -123,18 +106,18 @@ if (notified > 0) {
 }
 
 if (errors > 0) {
-  const errRows = db.prepare(`
+  const errRows = await db.query<ErrRow>(`
     SELECT domain, error FROM scans WHERE error IS NOT NULL ORDER BY scanned_at DESC LIMIT 5
-  `).all() as unknown as ErrRow[]
+  `)
   console.log('\n  recent errors:')
   for (const e of errRows) {
     console.log(`    ${e.domain.padEnd(40)} ${e.error.slice(0, 60)}`)
   }
 }
 
-const topSeen = db.prepare(`
+const topSeen = await db.query<SeenRow>(`
   SELECT domain, seen_count FROM domains ORDER BY seen_count DESC LIMIT 5
-`).all() as unknown as SeenRow[]
+`)
 if (topSeen.length > 0) {
   console.log('\n  most-linked domains (post-skiplist):')
   for (const r of topSeen) {
@@ -142,4 +125,7 @@ if (topSeen.length > 0) {
   }
 }
 
-console.log(`\n  last scan: ${fmtTime((db.prepare('SELECT MAX(scanned_at) AS c FROM scans').get() as unknown as CountRow).c)}`)
+const lastScan = await db.one<CountRow>('SELECT MAX(scanned_at) AS c FROM scans')
+console.log(`\n  last scan: ${fmtTime(lastScan?.c ?? 0)}`)
+
+await db.close()

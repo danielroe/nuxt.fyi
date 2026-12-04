@@ -15,21 +15,27 @@
     "build-history": "node --env-file-if-exists=../../.env src/cli/build-history.ts",
     "stats": "node --env-file-if-exists=../../.env src/cli/stats.ts",
     "status": "node --env-file-if-exists=../../.env src/cli/status.ts",
+    "db:migrate": "node --env-file-if-exists=../../.env src/cli/migrate.ts",
     "test": "node --test 'src/**/*.test.ts'",
     "test:types": "tsc --noEmit",
-    "ingest-tranco": "node scripts/ingest-tranco.mjs",
-    "ingest-nuxt-versions": "node scripts/ingest-nuxt-versions.mjs",
+    "ingest-tranco": "node --env-file-if-exists=../../.env src/cli/ingest-tranco.ts",
+    "ingest-nuxt-versions": "node --env-file-if-exists=../../.env src/cli/ingest-nuxt-versions.ts",
     "backfill-images": "node --env-file-if-exists=../../.env src/cli/backfill-images.ts",
-    "backfill-nsfw": "node --env-file-if-exists=../../.env scripts/backfill-nsfw.mjs"
+    "backfill-nsfw": "node --env-file-if-exists=../../.env src/cli/backfill-nsfw.ts",
+    "import-sqlite": "node --env-file-if-exists=../../.env src/cli/import-sqlite.ts"
   },
   "dependencies": {
     "@atproto/api": "^0.29.0",
     "@imagekit/nodejs": "^7.6.2",
     "consola": "^3.4.0",
+    "fflate": "^0.8.3",
+    "pg": "^8.23.1",
     "tldts": "^7.0.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@types/node": "26.6.6",
+    "@types/pg": "^8.23.1",
     "typescript": "6.0.3"
   }
 }

@@ -2,7 +2,7 @@ import { log } from '../log.ts'
 import { scanHtml } from './html.ts'
 import { probeNuxtEndpoints } from './probe.ts'
 import { huntNuxtVersion, scanReferencedJs } from './js.ts'
-import { remoteCapture } from './remote.ts'
+import { remoteCapture, type VisionResult } from './remote.ts'
 import { canonicalDomain } from '../domains.ts'
 import { parse as parseHost } from 'tldts'
 import type { DetectionResult, DetectionSignal } from './detect.ts'
@@ -40,6 +40,8 @@ export interface ScanOutcome {
   nsfwScore: number | null
   nsfwCategories: string | null
   nsfwClassifiedAt: number | null
+  /** Structured screenshot reading from the scanner's vision model, when it ran. */
+  vision: VisionResult | null
   /** Set when the HTML fetch followed a redirect to a different registrable domain. The
    *  outcome itself doesn't include detection results in that case; the destination should
    *  be scanned independently. */
@@ -277,6 +279,7 @@ export interface CaptureOutcome {
   nsfwScore: number | null
   nsfwCategories: string | null
   nsfwClassifiedAt: number | null
+  vision: VisionResult | null
   error: string | null
 }
 
@@ -292,6 +295,7 @@ export async function captureForDomain(
   let nsfwScore: number | null = null
   let nsfwCategories: string | null = null
   let nsfwClassifiedAt: number | null = null
+  let vision: VisionResult | null = null
   let error: string | null = null
 
   if (candidateOgImage) {
@@ -302,6 +306,7 @@ export async function captureForDomain(
   const capture = await remoteCapture(finalUrl, domain)
   if (capture) {
     screenshotKey = capture.imageKey
+    if (capture.vision) vision = capture.vision
     if (capture.nsfw) {
       nsfwLabel = capture.nsfw.label
       nsfwScore = capture.nsfw.score
@@ -326,6 +331,7 @@ export async function captureForDomain(
     nsfwScore,
     nsfwCategories,
     nsfwClassifiedAt,
+    vision,
     error,
   }
 }
@@ -350,6 +356,7 @@ export async function scanDomain(domain: string): Promise<ScanOutcome> {
       nsfwScore: null,
       nsfwCategories: null,
       nsfwClassifiedAt: null,
+      vision: null,
     }
   }
   const captured = await captureForDomain(detected.domain, detected.finalUrl, detected.ogImage)
@@ -362,6 +369,7 @@ export async function scanDomain(domain: string): Promise<ScanOutcome> {
     nsfwScore: captured.nsfwScore,
     nsfwCategories: captured.nsfwCategories,
     nsfwClassifiedAt: captured.nsfwClassifiedAt,
+    vision: captured.vision,
     error: detected.error ?? captured.error,
   }
 }

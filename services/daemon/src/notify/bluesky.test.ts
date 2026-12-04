@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { isRateLimited } from './bluesky.ts'
 
 // We don't export buildPostText; the test verifies its behaviour by re-implementing the
 // same shape contract. If we ever export it, swap to importing directly.
@@ -79,4 +80,13 @@ test('drops title entirely when not enough room (very long url)', () => {
   })
   assert.ok(!text.includes('Some title'))
   assert.ok(text.length <= 300 || text.startsWith('Nuxt detected on'))
+})
+
+test('the interval gate only trips inside the configured window', () => {
+  const now = 1_700_000_000_000
+  const interval = 15 * 60 * 1000
+  assert.equal(isRateLimited(0, now, interval), false)
+  assert.equal(isRateLimited(now, now, interval), true)
+  assert.equal(isRateLimited(now - interval + 1, now, interval), true)
+  assert.equal(isRateLimited(now - interval, now, interval), false)
 })

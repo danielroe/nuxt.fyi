@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
  * Admin CLI for re-scanning one or more domains. Designed to be invoked over `fly ssh
- * console` against the running daemon machine: it shares the same SQLite database
- * (WAL-safe alongside the daemon writer) and the same screenshot directory, but launches
- * its own Chromium context rather than reusing the daemon's. That means a cold-start
- * penalty (~2s for the first domain) and no respect for the daemon's concurrency cap; in
- * exchange the CLI works even if the daemon process is wedged, and you get synchronous
- * stdout output instead of "queued, check the logs in a bit".
+ * console` against the running daemon machine: it writes to the same Postgres database as
+ * the daemon, but scans in its own process rather than going through the daemon's queues.
+ * That means no respect for the daemon's concurrency cap; in exchange the CLI works even
+ * if the daemon process is wedged, and you get synchronous stdout output instead of
+ * "queued, check the logs in a bit".
  *
  * Always forces (i.e. ignores `RESCAN_AFTER_MS`), because an admin invoking this
  * deliberately doesn't want it silently skipping work as "too recent".
@@ -15,13 +14,13 @@ import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
 import { recaptureImage, scanDomain } from '../scan/index.ts'
 import { dispatchNotifications, persistOutcome } from '../pipeline.ts'
-import { getScan, recordRescanImage } from '../store.ts'
+import { getScan, openStore, recordRescanImage } from '../store.ts'
 
 const USAGE = `usage: rescan [--no-notify] [--screenshot-only] [--verbose] <domain>...
 
-Re-runs a scan for one or more domains, writing to the same SQLite database the daemon
-uses. Pass --screenshot-only to skip detection and only refresh the og:image + screenshot
-on an existing Nuxt hit. Pass --no-notify to suppress Discord + Bluesky posts.`
+Re-runs a scan for one or more domains, writing to the same database the daemon uses.
+Pass --screenshot-only to skip detection and only refresh the og:image + screenshot on an
+existing Nuxt hit. Pass --no-notify to suppress Discord + Bluesky posts.`
 
 function fail(message: string, code = 2): never {
   process.stderr.write(`${message}\n`)
@@ -72,9 +71,11 @@ interface Result {
 
 const results: Result[] = []
 
+const db = await openStore()
+
 for (const domain of domains) {
   if (values['screenshot-only']) {
-    const existing = getScan(domain)
+    const existing = await getScan(domain)
     if (!existing || !existing.is_nuxt) {
       log.error(`[rescan] ${domain} has no confirmed Nuxt hit; run without --screenshot-only first`)
       results.push({
@@ -87,7 +88,7 @@ for (const domain of domains) {
     }
     try {
       const out = await recaptureImage(domain)
-      recordRescanImage({
+      await recordRescanImage({
         domain,
         finalUrl: out.finalUrl,
         title: out.title,
@@ -122,7 +123,7 @@ for (const domain of domains) {
 
   try {
     const outcome = await scanDomain(domain)
-    persistOutcome(outcome)
+    await persistOutcome(outcome)
     let notified = false
     if (outcome.detection.isNuxt && !values['no-notify']) {
       await dispatchNotifications(outcome)
@@ -150,6 +151,8 @@ for (const domain of domains) {
     results.push({ domain, ok: false, mode: 'full', error: message })
   }
 }
+
+await db.close()
 
 process.stdout.write(`${JSON.stringify(results, null, 2)}\n`)
 

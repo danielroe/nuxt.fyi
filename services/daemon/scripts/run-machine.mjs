@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Single entrypoint that runs both the daemon and the dashboard inside one Fly machine.
 //
-// We deliberately co-locate: the dashboard reads the daemon's SQLite file directly, and
-// Fly volumes attach to one machine at a time. Splitting the processes across machines
-// would either need a second volume (which would diverge) or an RPC layer between them.
+// We deliberately co-locate: the daemon's submit endpoint is loopback-only, the queue
+// state sits on a volume that Fly attaches to one machine at a time, and the dashboard is
+// the only public ingress. Splitting them across machines would mean exposing the submit
+// endpoint over private networking instead.
 //
 // If either child exits we tear the other down and exit non-zero; Fly's [[restart]]
 // policy = "always" will bring the machine back up. We forward SIGTERM / SIGINT so the
