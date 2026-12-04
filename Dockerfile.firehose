@@ -1,0 +1,37 @@
+FROM node:26-bookworm-slim AS workspace
+
+WORKDIR /repo
+RUN npm install -g pnpm@12.15.0
+
+# Build context is the repo root. Every package.json has to be reachable so
+# `pnpm install` can resolve the workspace graph.
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY services/daemon/package.json services/daemon/
+COPY services/scanner/package.json services/scanner/
+COPY dashboard/package.json dashboard/
+
+RUN pnpm fetch
+
+FROM workspace AS firehose-deploy
+
+ENV CI=true
+COPY services/daemon/ ./services/daemon/
+RUN pnpm install --frozen-lockfile --ignore-scripts --offline \
+ && pnpm --filter @nuxt-fyi/daemon --prod deploy --legacy /deploy/firehose
+
+FROM node:26-bookworm-slim AS runtime
+
+# The firehose only consumes Jetstream and publishes queue messages. Detection,
+# capture, notifications and the dashboard all run elsewhere on Vercel.
+ENV NODE_ENV=production
+
+WORKDIR /app
+COPY --from=firehose-deploy /deploy/firehose/ ./
+
+# ca-certificates only: Postgres and Jetstream are reached over the network and nothing
+# in this image downloads or shells out.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+CMD ["node", "src/firehose.ts"]

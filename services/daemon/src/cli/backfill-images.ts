@@ -25,7 +25,7 @@
 import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
 import { scanDomain } from '../scan/index.ts'
-import { persistOutcome } from '../pipeline.ts'
+import { persistOutcome } from '../pipeline/persist.ts'
 import { openStore } from '../store.ts'
 
 const { values } = parseArgs({

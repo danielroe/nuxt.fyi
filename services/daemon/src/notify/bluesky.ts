@@ -1,7 +1,5 @@
 import { RichText } from '@atproto/api'
-import { config } from '../config.ts'
 import { log } from '../log.ts'
-import { lastNotifiedAt } from '../store.ts'
 import { getAgent, thumbSourcesFromImages, uploadCardThumb } from './bluesky-client.ts'
 import type { ScanOutcome } from '../scan/index.ts'
 
@@ -10,14 +8,6 @@ const CARD_TITLE_MAX = 300
 
 /** Description cap on external embed card. */
 const CARD_DESC_MAX = 1000
-
-/**
- * True while the minimum gap since the last successful post hasn't elapsed. A channel
- * with no posted rows at all (`lastPostedAt` 0) is never limited.
- */
-export function isRateLimited(lastPostedAt: number, now: number, minIntervalMs: number): boolean {
-  return now - lastPostedAt < minIntervalMs
-}
 
 /**
  * Post text is just "Nuxt v<version>" when we know it, otherwise empty. The card carries
@@ -38,16 +28,6 @@ export async function notifyBluesky(outcome: ScanOutcome): Promise<boolean> {
 
   const a = await getAgent()
   if (!a) return false
-
-  // Rate limit tracked via the notifications table so it survives restarts. Only posted
-  // rows count: a claim taken by the current run must not throttle it.
-  const lastPostedAt = await lastNotifiedAt('bluesky')
-  const now = Date.now()
-  if (isRateLimited(lastPostedAt, now, config.bluesky.minIntervalMs)) {
-    const wait = Math.ceil((config.bluesky.minIntervalMs - (now - lastPostedAt)) / 1000)
-    log.debug(`[bluesky] rate-limited, ${wait}s until next post; skipping ${outcome.domain}`)
-    return false
-  }
 
   const text = buildPostText(outcome)
   const rt = new RichText({ text })

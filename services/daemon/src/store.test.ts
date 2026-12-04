@@ -1,8 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTestDb } from './db/test-db.ts'
-import { isRateLimited } from './notify/bluesky.ts'
-import { config } from './config.ts'
 import type { Db } from './db/client.ts'
 
 let store: typeof import('./store.ts')
@@ -26,21 +24,35 @@ test('a claim is exclusive and reads as notified', async () => {
 
 test('a claim on its own is not a post', async () => {
   await store.claimNotification('unposted.example', 'bluesky-claim')
-  assert.equal(await store.lastNotifiedAt('bluesky-claim'), 0)
+  const row = await db.one<{ posted_at: number | null }>(
+    'SELECT posted_at FROM notifications WHERE domain = $1 AND channel = $2',
+    ['unposted.example', 'bluesky-claim'],
+  )
+  assert.equal(row?.posted_at, null)
 })
 
-test('posting stamps posted_at, which is what lastNotifiedAt reads', async () => {
+test('posting stamps posted_at', async () => {
   await store.claimNotification('posted.example', 'bluesky-post')
-  assert.equal(await store.lastNotifiedAt('bluesky-post'), 0)
   await store.markNotificationPosted('posted.example', 'bluesky-post')
-  const at = await store.lastNotifiedAt('bluesky-post')
-  assert.ok(at > 0)
+  const row = await db.one<{ posted_at: number | null }>(
+    'SELECT posted_at FROM notifications WHERE domain = $1 AND channel = $2',
+    ['posted.example', 'bluesky-post'],
+  )
+  assert.ok(row?.posted_at && row.posted_at > 0)
 })
 
-test('the bluesky interval gate ignores a channel that has only claims', async () => {
-  await store.claimNotification('gated.example', 'bluesky-gate')
-  const since = await store.lastNotifiedAt('bluesky-gate')
-  assert.equal(isRateLimited(since, Date.now(), config.bluesky.minIntervalMs), false)
+test('the next bluesky slot is free until one is reserved', async () => {
+  const now = 1_700_000_000_000
+  const first = await store.reserveBlueskySlot(now, 60_000)
+  assert.deepEqual(first, { reserved: true })
+  const second = await store.reserveBlueskySlot(now, 60_000)
+  assert.deepEqual(second, { reserved: false, waitMs: 60_000 })
+})
+
+test('a claim alone does not consume the bluesky slot', async () => {
+  await store.claimNotification('slot-claim.example', 'bluesky')
+  const slot = await store.reserveBlueskySlot(1_700_000_100_000, 60_000)
+  assert.deepEqual(slot, { reserved: true })
 })
 
 test('releasing a claim frees the domain for another attempt', async () => {

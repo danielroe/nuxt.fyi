@@ -626,13 +626,31 @@ export async function releaseNotificationClaim(domain: string, channel: string):
   )
 }
 
-/** When this channel last posted successfully: claims on their own don't count. */
-export async function lastNotifiedAt(channel: string): Promise<number> {
-  const row = await getDb().one<{ at: number | null }>(
-    'SELECT MAX(posted_at) AS at FROM notifications WHERE channel = $1 AND posted_at IS NOT NULL',
-    [channel],
+/**
+ * Reserves the next account-wide Bluesky posting slot. The conditional upsert is the
+ * whole decision: a row that isn't yet due makes the `UPDATE` match nothing, so exactly
+ * one concurrent caller can claim the slot. Returns the remaining wait when it can't.
+ */
+export async function reserveBlueskySlot(
+  now: number,
+  intervalMs: number,
+): Promise<{ reserved: true } | { reserved: false, waitMs: number }> {
+  const row = await getDb().one<{ value: string }>(`
+    INSERT INTO meta (key, value, updated_at)
+    VALUES ('bluesky_next_post_at', $2, $3)
+    ON CONFLICT (key) DO UPDATE SET
+      value = excluded.value,
+      updated_at = excluded.updated_at
+    WHERE meta.value::bigint <= $1
+    RETURNING value
+  `, [now, now + intervalMs, now])
+  if (row) return { reserved: true }
+  const current = await getDb().one<{ value: string }>(
+    'SELECT value FROM meta WHERE key = $1',
+    ['bluesky_next_post_at'],
   )
-  return row?.at ?? 0
+  const nextPostAt = current ? Number(current.value) : now
+  return { reserved: false, waitMs: Math.max(0, nextPostAt - now) }
 }
 
 export interface ReplyRequestRow {

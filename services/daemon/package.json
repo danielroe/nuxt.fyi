@@ -3,12 +3,22 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./pipeline": "./src/pipeline/index.ts",
+    "./queue": "./src/queue/vercel.ts",
+    "./store": "./src/store.ts",
+    "./db": "./src/db/index.ts",
+    "./domains": "./src/domains.ts",
+    "./ingest": "./src/ingest/index.ts",
+    "./config": "./src/config.ts",
+    "./submit": "./src/submit.ts"
+  },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=../../.env src/index.ts",
-    "dev": "node --watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "node --env-file-if-exists=../../.env src/firehose.ts",
+    "dev": "node --watch --env-file-if-exists=../../.env src/firehose.ts",
     "probe": "node --env-file-if-exists=../../.env src/cli/probe.ts",
     "rescan": "node --env-file-if-exists=../../.env src/cli/rescan.ts",
     "refresh-versions": "node --env-file-if-exists=../../.env src/cli/refresh-versions.ts",
@@ -27,6 +37,8 @@
   "dependencies": {
     "@atproto/api": "^0.29.0",
     "@imagekit/nodejs": "^7.6.2",
+    "@vercel/oidc": "^5.0.1",
+    "@vercel/queue": "^0.11.1",
     "consola": "^3.4.0",
     "fflate": "^0.8.3",
     "pg": "^8.23.1",

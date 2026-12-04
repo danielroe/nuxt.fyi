@@ -1,24 +1,21 @@
 #!/usr/bin/env node
 /**
- * Admin CLI for re-scanning one or more domains. Designed to be invoked over `fly ssh
- * console` against the running daemon machine: it writes to the same Postgres database as
- * the daemon, but scans in its own process rather than going through the daemon's queues.
- * That means no respect for the daemon's concurrency cap; in exchange the CLI works even
- * if the daemon process is wedged, and you get synchronous stdout output instead of
- * "queued, check the logs in a bit".
+ * Admin CLI for re-scanning one or more domains. Writes to the same Postgres database as
+ * the firehose and drives the same handlers through an inline publisher, so the CLI works
+ * against `DATABASE_URL` without a queue or a deployment.
  *
  * Always forces (i.e. ignores `RESCAN_AFTER_MS`), because an admin invoking this
  * deliberately doesn't want it silently skipping work as "too recent".
  */
 import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
-import { recaptureImage, scanDomain } from '../scan/index.ts'
-import { dispatchNotifications, persistOutcome } from '../pipeline.ts'
+import { recaptureImage } from '../scan/index.ts'
+import { handleDetect, createInlinePublisher, type Publisher } from '../pipeline/index.ts'
 import { getScan, openStore, recordRescanImage } from '../store.ts'
 
 const USAGE = `usage: rescan [--no-notify] [--screenshot-only] [--verbose] <domain>...
 
-Re-runs a scan for one or more domains, writing to the same database the daemon uses.
+Re-runs a scan for one or more domains, writing to the same database the firehose uses.
 Pass --screenshot-only to skip detection and only refresh the og:image + screenshot on an
 existing Nuxt hit. Pass --no-notify to suppress Discord + Bluesky posts.`
 
@@ -73,6 +70,20 @@ const results: Result[] = []
 
 const db = await openStore()
 
+/** Drops notification messages while leaving detection and capture running. */
+function withoutNotifications(publish: Publisher): Publisher {
+  return {
+    async send(topic, message, options) {
+      if (topic === 'notify') return
+      await publish.send(topic, message, options)
+    },
+  }
+}
+
+let publisher: Publisher
+const inline = createInlinePublisher({ downstream: () => publisher })
+publisher = values['no-notify'] ? withoutNotifications(inline) : inline
+
 for (const domain of domains) {
   if (values['screenshot-only']) {
     const existing = await getScan(domain)
@@ -123,27 +134,23 @@ for (const domain of domains) {
   }
 
   try {
-    const outcome = await scanDomain(domain)
-    await persistOutcome(outcome)
-    let notified = false
-    if (outcome.detection.isNuxt && !values['no-notify']) {
-      await dispatchNotifications(outcome)
-      notified = true
-    }
-    log.info(`[rescan] ${domain} done (nuxt=${outcome.detection.isNuxt} confidence=${outcome.detection.confidence} ik-shot:${outcome.screenshotKey ? 'yes' : 'no'} ik-og:${outcome.ogImageKey ? 'yes' : 'no'})`)
+    await handleDetect({ domain, reason: 'rescan' }, { publish: publisher })
+    const stored = await getScan(domain)
+    const isNuxt = stored?.is_nuxt === 1
+    log.info(`[rescan] ${domain} done (nuxt=${isNuxt} confidence=${stored?.confidence ?? 0} ik-shot:${stored?.screenshot_key ? 'yes' : 'no'} ik-og:${stored?.og_image_key ? 'yes' : 'no'})`)
     results.push({
       domain,
-      ok: !outcome.error,
+      ok: !stored?.error,
       mode: 'full',
-      isNuxt: outcome.detection.isNuxt,
-      nuxtVersion: outcome.detection.nuxtVersion,
-      confidence: outcome.detection.confidence,
-      finalUrl: outcome.finalUrl,
-      ogImage: outcome.ogImage,
-      screenshotKey: outcome.screenshotKey,
-      ogImageKey: outcome.ogImageKey,
-      notified,
-      error: outcome.error,
+      isNuxt,
+      nuxtVersion: stored?.nuxt_version ?? null,
+      confidence: stored?.confidence ?? 0,
+      finalUrl: stored?.final_url ?? null,
+      ogImage: stored?.og_image ?? null,
+      screenshotKey: stored?.screenshot_key ?? null,
+      ogImageKey: stored?.og_image_key ?? null,
+      notified: isNuxt && !values['no-notify'],
+      error: stored?.error ?? null,
     })
   }
   catch (err) {
