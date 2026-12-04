@@ -13,6 +13,8 @@ interface ClassifyBody {
   /** Domain the image belongs to. Defaults to the URL's hostname. */
   domain?: string
   kind?: VisionContext['kind']
+  /** Title, description and leading body text of the page the image came from, when known. */
+  pageText?: string
 }
 
 interface ClassifyResponse {
@@ -72,6 +74,7 @@ export default defineHandler(async (event): Promise<ClassifyResponse> => {
       url: body.url,
       domain: body.domain || hostnameOf(body.url),
       kind: body.kind === 'screenshot' ? 'screenshot' : 'og-image',
+      pageText: typeof body.pageText === 'string' ? body.pageText : undefined,
     })
     return {
       nsfw: legacyNsfw(vision),

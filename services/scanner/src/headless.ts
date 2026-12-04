@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type BrowserContext } from 'playwright'
 import { consola } from 'consola'
+import { extractPageText } from './page-text.ts'
 
 const log = consola.withTag('headless')
 
@@ -128,6 +129,8 @@ export interface ScreenshotResult {
   bytes: Buffer
   width: number
   height: number
+  /** Title, description and leading body text read from the page; empty when unreadable. */
+  pageText: string
 }
 
 /**
@@ -187,13 +190,14 @@ async function captureScreenshot(url: string, domain: string): Promise<Screensho
     await hideViewportOverlays(page).catch(() => { /* noop */ })
     await page.waitForTimeout(200)
 
+    const pageText = await extractPageText(page)
     const bytes = await page.screenshot({
       type: 'jpeg',
       quality: 80,
       fullPage: false,
       timeout: 30_000,
     })
-    return { bytes, width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT }
+    return { bytes, width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT, pageText }
   } finally {
     await page.close().catch(() => { /* noop */ })
   }

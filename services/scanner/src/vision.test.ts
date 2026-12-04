@@ -6,11 +6,13 @@ import {
   analyseImageDetailed,
   legacyNsfw,
   normaliseAltText,
+  normalisePageText,
   normaliseVision,
   type RawVisionOutput,
   type VisionContext,
   type VisionResult,
 } from './vision.ts'
+import { MAX_PAGE_TEXT_LENGTH } from './page-text.ts'
 
 const CONTEXT: VisionContext = { url: 'https://example.com/pricing', domain: 'example.com', kind: 'screenshot' }
 const IMAGE = new Uint8Array([0xff, 0xd8, 0xff])
@@ -71,6 +73,12 @@ test('normaliseAltText caps the result at 300 characters', () => {
   assert.equal(result.endsWith(' '), false)
 })
 
+test('normalisePageText collapses whitespace, strips control characters and caps the length', () => {
+  assert.equal(normalisePageText('  Title: A\u0000 page\nBody  text '), 'Title: A page Body text')
+  const long = normalisePageText('a'.repeat(MAX_PAGE_TEXT_LENGTH + 500))
+  assert.equal(long.length, MAX_PAGE_TEXT_LENGTH)
+})
+
 test('legacyNsfw derives the flat nsfw field from a vision result', () => {
   const vision: VisionResult = {
     model: 'test/mock-vision',
@@ -113,6 +121,36 @@ test('analyseImageDetailed describes the image kind and forwards its media type'
   const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
   assert.match(prompt, /og:image that page declares/)
   assert.match(prompt, /"mediaType":"image\/png"/)
+})
+
+test('analyseImageDetailed delimits page text in the user message', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', {
+    ...CONTEXT,
+    pageText: 'Title: Midnight Velvet\nBody text: Are you 18 or older? Enter Leave',
+  })
+  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  assert.match(prompt, /<<<PAGE TEXT/)
+  assert.match(prompt, /Are you 18 or older\? Enter Leave/)
+  assert.match(prompt, /PAGE TEXT>>>/)
+})
+
+test('analyseImageDetailed caps the page text it sends', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', {
+    ...CONTEXT,
+    pageText: `${'a'.repeat(MAX_PAGE_TEXT_LENGTH)}SENTINEL`,
+  })
+  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  assert.equal(prompt.includes(`${'a'.repeat(MAX_PAGE_TEXT_LENGTH)}\\nPAGE TEXT>>>`), true)
+  assert.doesNotMatch(prompt, /SENTINEL/)
+})
+
+test('analyseImageDetailed omits the page text block when there is none', async () => {
+  const model = mockModel(JSON.stringify(validOutput))
+  await analyseImageDetailed(model, IMAGE, 'image/jpeg', CONTEXT)
+  const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt)
+  assert.doesNotMatch(prompt, /<<<PAGE TEXT/)
 })
 
 test('analyseImageDetailed maps a content filter refusal to an nsfw result', async () => {
