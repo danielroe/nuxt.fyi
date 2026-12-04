@@ -1,7 +1,7 @@
 import { defineHandler } from 'nitro'
 import { readBody } from 'nitro/h3'
 import { consola } from 'consola'
-import { classify, type NsfwLabel } from '../src/nsfw.ts'
+import { analyseImage, legacyNsfw, type LegacyNsfw, type VisionContext, type VisionResult } from '../src/vision.ts'
 
 const log = consola.withTag('classify')
 
@@ -9,14 +9,14 @@ interface ClassifyBody {
   /** Public URL to fetch and classify. The backfill script feeds ImageKit URLs here, but
    *  any reachable image URL works. */
   url: string
+  /** Domain the image belongs to. Defaults to the URL's hostname. */
+  domain?: string
+  kind?: VisionContext['kind']
 }
 
 interface ClassifyResponse {
-  nsfw: {
-    label: NsfwLabel
-    score: number | null
-    categories: Record<string, unknown>
-  } | null
+  nsfw: LegacyNsfw | null
+  vision: VisionResult | null
   bytes: number
   error: string | null
 }
@@ -33,7 +33,7 @@ export default defineHandler(async (event): Promise<ClassifyResponse> => {
   const auth = event.req.headers.get('authorization') || ''
   if (!SCANNER_TOKEN || auth !== `Bearer ${SCANNER_TOKEN}`) {
     event.res.status = 401
-    return { nsfw: null, bytes: 0, error: 'unauthorised' }
+    return { nsfw: null, vision: null, bytes: 0, error: 'unauthorised' }
   }
 
   let body: ClassifyBody | undefined
@@ -42,11 +42,11 @@ export default defineHandler(async (event): Promise<ClassifyResponse> => {
   }
   catch {
     event.res.status = 400
-    return { nsfw: null, bytes: 0, error: 'invalid json body' }
+    return { nsfw: null, vision: null, bytes: 0, error: 'invalid json body' }
   }
   if (!body || typeof body.url !== 'string') {
     event.res.status = 400
-    return { nsfw: null, bytes: 0, error: 'missing url' }
+    return { nsfw: null, vision: null, bytes: 0, error: 'missing url' }
   }
 
   const controller = new AbortController()
@@ -60,29 +60,42 @@ export default defineHandler(async (event): Promise<ClassifyResponse> => {
     if (!res.ok) {
       log.warn(`${body.url} returned ${res.status}`)
       event.res.status = 502
-      return { nsfw: null, bytes: 0, error: `fetch returned ${res.status}` }
+      return { nsfw: null, vision: null, bytes: 0, error: `fetch returned ${res.status}` }
     }
     const buf = new Uint8Array(await res.arrayBuffer())
     if (buf.byteLength > MAX_DOWNLOAD_BYTES) {
       log.warn(`${body.url} too large (${buf.byteLength} bytes)`)
-      return { nsfw: null, bytes: buf.byteLength, error: 'image too large' }
+      return { nsfw: null, vision: null, bytes: buf.byteLength, error: 'image too large' }
     }
-    const nsfw = await classify(buf)
+    const mediaType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
+    const vision = await analyseImage(buf, mediaType, {
+      url: body.url,
+      domain: body.domain || hostnameOf(body.url),
+      kind: body.kind === 'screenshot' ? 'screenshot' : 'og-image',
+    })
     return {
-      nsfw: nsfw
-        ? { label: nsfw.label, score: nsfw.score, categories: { ...nsfw.categories } }
-        : null,
+      nsfw: legacyNsfw(vision),
+      vision,
       bytes: buf.byteLength,
-      error: nsfw ? null : 'classifier unavailable',
+      error: vision ? null : 'vision classification unavailable',
     }
   }
   catch (err) {
     const message = (err as Error).message
     log.warn(`${body.url} classify failed: ${message}`)
     event.res.status = 500
-    return { nsfw: null, bytes: 0, error: message }
+    return { nsfw: null, vision: null, bytes: 0, error: message }
   }
   finally {
     clearTimeout(timer)
   }
 })
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  }
+  catch {
+    return url
+  }
+}

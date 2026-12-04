@@ -82,8 +82,14 @@ returns 503).
 
 ## NSFW classification
 
-Screenshots are classified with [nsfwjs](https://github.com/infinitered/nsfwjs) on the
-scanner machine at capture time. Each row gets one of three labels:
+Each screenshot is classified at capture time by a vision model called through
+[Vercel AI Gateway](https://vercel.com/docs/ai-gateway), in the scanner
+(`services/scanner/src/vision.ts`). Each request returns four fields for an image: how safe
+it is, whether the capture actually shows the page, a coarse site category, and an alt-text
+description.
+
+`safety` is one of three labels, and drives what the dashboard and notifications do with the
+image:
 
 - `safe` (default): renders normally everywhere.
 - `suggestive`: renders normally on the dashboard; Bluesky posts get a `sexual` self-label
@@ -92,9 +98,16 @@ scanner machine at capture time. Each row gets one of three labels:
   `porn` self-label; Discord posts attach the image as a `SPOILER_*` file rather than
   rendering inline in the embed.
 
-Thresholds are tunable via `NSFW_PORN_THRESHOLD` (default 0.5) and `NSFW_SEXY_THRESHOLD`
-(default 0.6) on the scanner. After tweaking, re-run the backfill with `--reclassify` to
-relabel historical rows.
+Alongside it, `capture` records what the screenshot actually shows (`ok`, `cookie-wall`,
+`bot-challenge`, `error-page`, `blank`, `parked`, `login-wall`, `overlay`), `category` places
+the site in a coarse bucket, and the alt text describes the image in one sentence of at most
+300 characters. An image the provider refuses on safety grounds is stored as `nsfw` rather
+than left unclassified. Network failures, timeouts and unusable model output leave the row
+unclassified.
+
+The model is `VISION_MODEL` (default `google/gemini-3.5-flash-lite`) and is authenticated
+with `AI_GATEWAY_API_KEY` on Fly. Both only affect new captures: re-run the backfill with
+`--reclassify` to relabel historical rows.
 
 ## Architecture
 
@@ -144,8 +157,8 @@ Two idempotent scripts on the daemon side, safe to re-run:
 # recorded but no ImageKit copy. Uses the live scanner; ignores RESCAN_AFTER_MS.
 pnpm backfill-images --concurrency=2
 
-# NSFW-classify every row that has an image but no nsfw_label. Calls the scanner's
-# /classify endpoint. Add --reclassify after threshold tweaks to relabel all rows.
+# Classify every row that has an image but no nsfw_label, through the scanner's
+# /classify endpoint. Add --reclassify after changing VISION_MODEL to relabel all rows.
 pnpm backfill-nsfw --concurrency=2
 ```
 

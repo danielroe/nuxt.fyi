@@ -3,7 +3,6 @@ packages:
   - 'dashboard'
 allowBuilds:
   '@parcel/watcher': true
-  '@tensorflow/tfjs-node': true
   # core-js postinstall is just a sponsorship banner; safe to skip.
   core-js: false
   esbuild: true
@@ -18,3 +17,6 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2610221052-8c52432
   - h3@2.0.8
   - unrouting@0.3.1
+  - '@ai-sdk/gateway@4.0.162'
+  - '@ai-sdk/provider-utils@5.0.88'
+  - ai@7.1.0

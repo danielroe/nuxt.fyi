@@ -11,16 +11,17 @@
     "build": "nitro build",
     "start": "node .output/server/index.mjs",
     "preview": "node --env-file-if-exists=../../.env .output/server/index.mjs",
+    "test": "node --test 'src/**/*.test.ts'",
     "test:types": "tsc --noEmit",
     "install-extension": "node scripts/fetch-extension.mjs"
   },
   "dependencies": {
     "@imagekit/nodejs": "^7.6.2",
-    "@tensorflow/tfjs-node": "^4.22.0",
+    "ai": "^7.1.0",
     "consola": "^3.4.0",
     "nitro": "^3.0.260903-beta",
-    "nsfwjs": "^4.3.0",
-    "playwright": "^1.49.0"
+    "playwright": "^1.49.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

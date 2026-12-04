@@ -17,13 +17,13 @@ primary_region = "lhr"
   HOST = "::"
   IMAGEKIT_ROOT_FOLDER = "/nuxt-fyi"
   IMAGEKIT_URL_ENDPOINT = "https://ik.imagekit.io/roe"
-  # NSFW classification thresholds (nsfwjs probabilities, 0..1). Tweak by editing here +
-  # redeploying, then re-run `pnpm backfill-nsfw --reclassify` to relabel history.
-  NSFW_PORN_THRESHOLD = "0.5"
-  NSFW_SEXY_THRESHOLD = "0.6"
+  # Vision model used for safety, capture-quality and category classification, as an AI
+  # Gateway model id. Unset uses the default compiled into services/scanner/src/vision.ts.
+  # VISION_MODEL = "google/gemini-3.5-flash-lite"
   # Secrets (set via `fly secrets set -a nuxt-fyi-scanner`):
   #   IMAGEKIT_PRIVATE_KEY
   #   SCANNER_TOKEN  (must match the daemon's secret with the same name)
+  #   AI_GATEWAY_API_KEY  (AI Gateway key for vision classification)
 
 [[services]]
   internal_port = 3000
