@@ -1,6 +1,6 @@
 import { getVercelOidcToken } from '@vercel/oidc'
 import { defineHandler, HTTPError } from 'nitro'
-import { isBearerAuthorised } from '../../src/auth.ts'
+import { envSecret, isBearerAuthorised } from '../../src/auth.ts'
 
 function databaseIdentity(url: string | undefined): { host: string, database: string } | null {
   if (!url) return null
@@ -14,7 +14,7 @@ function databaseIdentity(url: string | undefined): { host: string, database: st
 }
 
 export default defineHandler(async (event) => {
-  if (!isBearerAuthorised(event.req.headers.get('authorization'), process.env.SCANNER_TOKEN)) {
+  if (!isBearerAuthorised(event.req.headers.get('authorization'), envSecret('SCANNER_TOKEN'))) {
     throw new HTTPError({ status: 401, message: 'unauthorised' })
   }
   const oidcAvailable = await getVercelOidcToken().then(token => !!token, () => false)

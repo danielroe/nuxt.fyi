@@ -1,6 +1,7 @@
 import { defineHandler } from 'nitro'
 import { readBody } from 'nitro/h3'
 import { consola } from 'consola'
+import { isAuthorised, scannerToken } from '../src/auth.ts'
 import { screenshot } from '../src/headless.ts'
 import { uploadScreenshot } from '../src/imagekit.ts'
 import { analyseImage, legacyNsfw, type LegacyNsfw, type VisionResult } from '../src/vision.ts'
@@ -24,7 +25,7 @@ interface CaptureResponse {
   error: string | null
 }
 
-const SCANNER_TOKEN = process.env.SCANNER_TOKEN || ''
+const SCANNER_TOKEN = scannerToken()
 const IMAGEKIT_URL_ENDPOINT = process.env.IMAGEKIT_URL_ENDPOINT || ''
 const IMAGEKIT_PRIVATE_KEY = process.env.IMAGEKIT_PRIVATE_KEY || ''
 const IMAGEKIT_ROOT_FOLDER = process.env.IMAGEKIT_ROOT_FOLDER || '/nuxt-fyi'
@@ -43,9 +44,7 @@ if (!SCANNER_TOKEN) {
  * `SCANNER_TOKEN` env var on both apps.
  */
 export default defineHandler(async (event): Promise<CaptureResponse> => {
-  const auth = event.req.headers.get('authorization') || ''
-  const expected = `Bearer ${SCANNER_TOKEN}`
-  if (!SCANNER_TOKEN || auth !== expected) {
+  if (!isAuthorised(event.req.headers.get('authorization'), SCANNER_TOKEN)) {
     event.res.status = 401
     return errorResponse('unauthorised')
   }

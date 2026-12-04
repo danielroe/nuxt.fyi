@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isBearerAuthorised } from './auth.ts'
+import { envSecret, isBearerAuthorised } from './auth.ts'
 
 test('accepts the exact bearer header', () => {
   assert.equal(isBearerAuthorised('Bearer s3cret', 's3cret'), true)
@@ -20,4 +20,11 @@ test('rejects everything when the secret is unset', () => {
   assert.equal(isBearerAuthorised('Bearer ', ''), false)
   assert.equal(isBearerAuthorised('Bearer undefined', undefined), false)
   assert.equal(isBearerAuthorised('Bearer ', undefined), false)
+})
+
+test('secrets read from the env ignore surrounding whitespace', () => {
+  process.env.CRON_SECRET = 's3cret\n'
+  assert.equal(isBearerAuthorised('Bearer s3cret', envSecret('CRON_SECRET')), true)
+  delete process.env.CRON_SECRET
+  assert.equal(envSecret('CRON_SECRET'), '')
 })

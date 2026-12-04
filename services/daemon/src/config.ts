@@ -26,7 +26,7 @@ export const config = {
      *  Vercel. Empty disables remote capture; the dashboard will still render og:images. */
     url: process.env.SCANNER_URL || '',
     /** Shared bearer token, checked by the scanner's `/capture` and `/classify`. */
-    token: process.env.SCANNER_TOKEN || '',
+    token: (process.env.SCANNER_TOKEN ?? '').trim(),
   },
   imagekit: {
     /** Public URL endpoint, e.g. https://ik.imagekit.io/<id>. Empty disables uploads. */

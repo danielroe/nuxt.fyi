@@ -1,6 +1,7 @@
 import { defineHandler } from 'nitro'
 import { readBody } from 'nitro/h3'
 import { consola } from 'consola'
+import { isAuthorised, scannerToken } from '../src/auth.ts'
 import { analyseImage, legacyNsfw, type LegacyNsfw, type VisionContext, type VisionResult } from '../src/vision.ts'
 
 const log = consola.withTag('classify')
@@ -21,7 +22,7 @@ interface ClassifyResponse {
   error: string | null
 }
 
-const SCANNER_TOKEN = process.env.SCANNER_TOKEN || ''
+const SCANNER_TOKEN = scannerToken()
 const FETCH_TIMEOUT_MS = 15_000
 const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 
@@ -30,8 +31,7 @@ const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
  * caller is responsible for persisting the classification; this route is stateless.
  */
 export default defineHandler(async (event): Promise<ClassifyResponse> => {
-  const auth = event.req.headers.get('authorization') || ''
-  if (!SCANNER_TOKEN || auth !== `Bearer ${SCANNER_TOKEN}`) {
+  if (!isAuthorised(event.req.headers.get('authorization'), SCANNER_TOKEN)) {
     event.res.status = 401
     return { nsfw: null, vision: null, bytes: 0, error: 'unauthorised' }
   }
