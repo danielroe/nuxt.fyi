@@ -53,6 +53,7 @@ function recordingPublisher(): { publisher: Publisher, sent: Recorded[] } {
 
 const realFetch = globalThis.fetch
 const net = { discord: 0, blueskyPosts: 0 }
+const failing = { discord: false, bluesky: false }
 let pages: Record<string, { html: string, url?: string }> = {}
 
 function withUrl(response: Response, url: string): Response {
@@ -71,10 +72,13 @@ beforeEach(async () => {
   await db.query(`DELETE FROM meta WHERE key = 'bluesky_next_post_at'`)
   net.discord = 0
   net.blueskyPosts = 0
+  failing.discord = false
+  failing.bluesky = false
   pages = {}
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url === 'https://discord.test/webhook') {
+      if (failing.discord) return new Response('unavailable', { status: 503 })
       net.discord++
       return new Response(null, { status: 204 })
     }
@@ -82,6 +86,7 @@ beforeEach(async () => {
       return Response.json({ did: 'did:plc:testbot', handle: 'bot.test', accessJwt: 'a', refreshJwt: 'r', active: true })
     }
     if (url.endsWith('/xrpc/com.atproto.repo.createRecord')) {
+      if (failing.bluesky) return Response.json({ error: 'InternalServerError', message: 'unavailable' }, { status: 500 })
       net.blueskyPosts++
       return Response.json({ uri: `at://did:plc:testbot/app.bsky.feed.post/${net.blueskyPosts}`, cid: BSKY_CID })
     }
@@ -273,6 +278,40 @@ test('notify reserves the Bluesky slot atomically and retries only the blocked d
 
   assert.equal(net.discord, 2)
   assert.equal(net.blueskyPosts, 2)
+})
+
+test('a failed channel is retried on redelivery without reposting the one that posted', async () => {
+  await seedScan('notify-retry.example', { scannedAt: Date.now() })
+  const { publisher } = recordingPublisher()
+  const now = Date.now()
+
+  failing.discord = true
+  await assert.rejects(handleNotify({ domain: 'notify-retry.example' }, { publish: publisher, now: () => now }), /discord failed/)
+  assert.equal(net.discord, 0)
+  assert.equal(net.blueskyPosts, 1)
+  assert.equal(await store.hasNotified('notify-retry.example', 'discord'), false)
+
+  failing.discord = false
+  await handleNotify({ domain: 'notify-retry.example' }, { publish: publisher, now: () => now })
+  assert.equal(net.discord, 1)
+  assert.equal(net.blueskyPosts, 1)
+})
+
+test('notify skips Discord without a claim when no webhook is configured', async () => {
+  await seedScan('notify-no-discord.example', { scannedAt: Date.now() })
+  const { publisher } = recordingPublisher()
+  const { config } = await import('../config.ts')
+  const mutable = config as { discordWebhookUrl: string }
+  const webhook = mutable.discordWebhookUrl
+  mutable.discordWebhookUrl = ''
+  try {
+    await handleNotify({ domain: 'notify-no-discord.example' }, { publish: publisher })
+  }
+  finally {
+    mutable.discordWebhookUrl = webhook
+  }
+  assert.equal(await store.hasNotified('notify-no-discord.example', 'discord'), false)
+  assert.equal(net.blueskyPosts, 1)
 })
 
 test('a failure reserving the Bluesky slot releases the Bluesky claim', async () => {

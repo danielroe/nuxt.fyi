@@ -13,10 +13,14 @@ import type { ScanOutcome } from '../scan/index.ts'
 import { outcomeFromScan } from './outcome.ts'
 import { RetryLater, type Messages, type PipelineDeps } from './types.ts'
 
+type ChannelResult = 'posted' | 'skipped' | 'failed'
+
 /**
- * Notification handler: posts a confirmed hit to every channel that hasn't posted it
- * yet. Each delivery claims the `(domain, channel)` row before posting, so duplicate
- * deliveries and overlapping deployments can't both post.
+ * Notification handler: posts a confirmed hit to every configured channel that hasn't
+ * posted it yet. Each delivery claims the `(domain, channel)` row before posting, so
+ * duplicate deliveries and overlapping deployments can't both post. A channel that fails
+ * releases its claim, and once every channel has been attempted the handler throws so the
+ * queue redelivers; channels that already posted are skipped on the redelivery.
  *
  * Bluesky additionally reserves the next account-wide slot in Postgres before posting.
  * When no slot is due the handler releases the Bluesky claim and throws `RetryLater`, so
@@ -29,40 +33,26 @@ export async function handleNotify(message: Messages['notify'], deps: PipelineDe
   if (!scan || scan.is_nuxt !== 1) return
   const outcome = outcomeFromScan(scan)
 
-  await postChannel('discord', domain, outcome, notifyDiscord)
-  await postBluesky(domain, outcome, now)
+  const failed: string[] = []
+  if (await postDiscord(domain, outcome) === 'failed') failed.push('discord')
+  if (await postBluesky(domain, outcome, now) === 'failed') failed.push('bluesky')
+  if (failed.length > 0) throw new Error(`notify ${domain}: ${failed.join(', ')} failed`)
 }
 
-async function postChannel(
-  channel: string,
-  domain: string,
-  outcome: ScanOutcome,
-  post: (outcome: ScanOutcome) => Promise<boolean>,
-): Promise<void> {
-  if (!(await claimNotification(domain, channel))) {
-    log.debug(`[${channel}] ${domain} already claimed; skipping`)
-    return
+async function postDiscord(domain: string, outcome: ScanOutcome): Promise<ChannelResult> {
+  if (!config.discordWebhookUrl) return 'skipped'
+  if (!(await claimNotification(domain, 'discord'))) {
+    log.debug(`[discord] ${domain} already claimed; skipping`)
+    return 'skipped'
   }
-  try {
-    if (await post(outcome)) {
-      await markNotificationPosted(domain, channel)
-      log.success(`[${channel}] posted ${domain}`)
-    }
-    else {
-      await releaseNotificationClaim(domain, channel)
-    }
-  }
-  catch (err) {
-    log.error(`[${channel}] failed to post ${domain}:`, (err as Error).message)
-    await releaseNotificationClaim(domain, channel)
-  }
+  return deliver('discord', domain, () => notifyDiscord(outcome))
 }
 
-async function postBluesky(domain: string, outcome: ScanOutcome, now: number): Promise<void> {
-  if (!config.bluesky.identifier || !config.bluesky.appPassword) return
+async function postBluesky(domain: string, outcome: ScanOutcome, now: number): Promise<ChannelResult> {
+  if (!config.bluesky.identifier || !config.bluesky.appPassword) return 'skipped'
   if (!(await claimNotification(domain, 'bluesky'))) {
     log.debug(`[bluesky] ${domain} already claimed; skipping`)
-    return
+    return 'skipped'
   }
   let slot: Awaited<ReturnType<typeof reserveBlueskySlot>>
   try {
@@ -78,17 +68,22 @@ async function postBluesky(domain: string, outcome: ScanOutcome, now: number): P
     log.debug(`[bluesky] rate-limited, ${wait}s until next post; rescheduling ${domain}`)
     throw new RetryLater(wait)
   }
+  return deliver('bluesky', domain, () => notifyBluesky(outcome))
+}
+
+/** Posts under a held claim, releasing it when the post throws or reports failure. */
+async function deliver(channel: string, domain: string, post: () => Promise<boolean>): Promise<ChannelResult> {
   try {
-    if (await notifyBluesky(outcome)) {
-      await markNotificationPosted(domain, 'bluesky')
-      log.success(`[bluesky] posted ${domain}`)
+    if (await post()) {
+      await markNotificationPosted(domain, channel)
+      log.success(`[${channel}] posted ${domain}`)
+      return 'posted'
     }
-    else {
-      await releaseNotificationClaim(domain, 'bluesky')
-    }
+    log.warn(`[${channel}] ${domain} was not posted`)
   }
   catch (err) {
-    log.error(`[bluesky] failed to post ${domain}:`, (err as Error).message)
-    await releaseNotificationClaim(domain, 'bluesky')
+    log.error(`[${channel}] failed to post ${domain}:`, (err as Error).message)
   }
+  await releaseNotificationClaim(domain, channel)
+  return 'failed'
 }
