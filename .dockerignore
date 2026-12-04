@@ -15,6 +15,3 @@ screenshots
 .gitignore
 .dockerignore
 Dockerfile
-services/*/Dockerfile
-fly.toml
-fly.*.toml

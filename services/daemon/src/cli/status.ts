@@ -2,8 +2,8 @@
 /**
  * Read-only status dump for one domain. Pulls the stored scan row, the seen/notification
  * sidecar tables, and the optional Tranco rank, then formats them for human reading. No
- * scanner/ImageKit/network calls; this is a pure DB query suitable for `fly ssh console`
- * spot-checks.
+ * scanner/ImageKit/network calls; this is a pure DB query suitable for local spot-checks
+ * against `DATABASE_URL`.
  *
  * Use `--json` to get a single object instead of formatted lines.
  */

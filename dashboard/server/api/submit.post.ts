@@ -18,16 +18,12 @@ const FIXTURES = !!process.env.NUXT_FIXTURES
 
 const buckets = new Map<string, { count: number, resetAt: number }>()
 
-// `x-vercel-forwarded-for` and `fly-client-ip` are set by the platform edge and cannot be
-// spoofed there, so each is trusted only where its platform sets it.
+// `x-vercel-forwarded-for` is set by Vercel's edge and cannot be spoofed there, so it is
+// trusted only when running on Vercel.
 function clientIp(headers: Headers): string | undefined {
   if (process.env.VERCEL) {
     const vercelIp = headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
     if (vercelIp) return vercelIp
-  }
-  if (process.env.FLY_APP_NAME) {
-    const flyIp = headers.get('fly-client-ip')?.trim()
-    if (flyIp) return flyIp
   }
   const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim()
   return forwarded || undefined

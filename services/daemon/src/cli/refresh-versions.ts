@@ -2,8 +2,7 @@
 /**
  * Corpus-wide Nuxt version refresh. Detection only: 1-3 plain HTTP requests per domain
  * (HTML fetch, endpoint probes, entry-chunk grep), no Chromium, no screenshots, no
- * notifications. Designed to be invoked over `fly ssh console` like the rescan CLI;
- * shares the daemon's Postgres database.
+ * notifications. Runs locally against `DATABASE_URL` like the rescan CLI.
  *
  * Every attempt is appended to `version_checks` (including blocked and errored ones) so
  * adoption is chartable over time. Writes to `scans` are deliberately conservative,

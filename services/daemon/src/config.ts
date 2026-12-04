@@ -22,10 +22,10 @@ export const config = {
   replyFreshnessMs: num(process.env.REPLY_FRESHNESS_MS, 24 * 60 * 60 * 1000),
   verbose: bool(process.env.VERBOSE),
   scanner: {
-    /** Base URL of the screenshot service, e.g. http://nuxt-fyi-scanner.internal:3000.
-     *  Empty disables remote capture; the dashboard will still render og:images. */
+    /** Base URL of the screenshot service, injected by the pipeline's service binding on
+     *  Vercel. Empty disables remote capture; the dashboard will still render og:images. */
     url: process.env.SCANNER_URL || '',
-    /** Shared bearer token. Must match SCANNER_TOKEN on the scanner machine. */
+    /** Shared bearer token, checked by the scanner's `/capture` and `/classify`. */
     token: process.env.SCANNER_TOKEN || '',
   },
   imagekit: {

@@ -3,7 +3,7 @@ import { log } from '../log.ts'
 
 /**
  * HTTP client for the scanner service. The daemon hands the page URL + canonical domain
- * to the scanner over Fly private networking; the scanner captures the screenshot,
+ * to the scanner over the pipeline's service binding; the scanner captures the screenshot,
  * uploads it to ImageKit, and returns the bucket path. The scanner is best-effort: any
  * failure (network, 5xx, scanner unavailable / scaled to zero) returns a result with
  * `imageKey: null` and the scan continues with the og:image as the only image source.
