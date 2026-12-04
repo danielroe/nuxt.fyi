@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTestDb } from '../db/test-db.ts'
+import { getMeta } from '../db/meta.ts'
 import { importSqlite } from './import-sqlite.ts'
 
 /** The SQLite schema as it stood before the move to Postgres. */
@@ -154,4 +155,96 @@ test('a second import fills a gap without duplicating rows', async () => {
       await db.close()
     }
   })
+})
+
+test('the only option copies just the named tables and is safe to re-run', async () => {
+  await withLegacyDb(async (path) => {
+    const db = await createTestDb()
+    try {
+      const first = await importSqlite(db, path, { only: ['notifications', 'reply_requests'] })
+      assert.deepEqual(first.map(row => row.table), ['notifications', 'reply_requests'])
+      assert.ok(first.every(row => row.destination === row.source))
+
+      const second = await importSqlite(db, path, { only: ['notifications', 'reply_requests'] })
+      assert.deepEqual(second.map(row => row.destination), first.map(row => row.destination))
+
+      const domains = await db.one<{ c: number }>('SELECT COUNT(*) AS c FROM domains')
+      assert.equal(domains!.c, 0)
+      const notifications = await db.one<{ c: number }>('SELECT COUNT(*) AS c FROM notifications')
+      assert.equal(notifications!.c, 1)
+    }
+    finally {
+      await db.close()
+    }
+  })
+})
+
+test('an unknown table name is rejected', async () => {
+  await withLegacyDb(async (path) => {
+    const db = await createTestDb()
+    try {
+      await assert.rejects(importSqlite(db, path, { only: ['domains', 'tranco_rank'] }), /unknown table\(s\): tranco_rank/)
+    }
+    finally {
+      await db.close()
+    }
+  })
+})
+
+test('the cursor option records the jetstream resume point after the copy', async () => {
+  await withLegacyDb(async (path) => {
+    const db = await createTestDb()
+    try {
+      await importSqlite(db, path, { cursor: 1_760_000_000_000_000 })
+      assert.equal(await getMeta(db, 'jetstream_cursor'), '1760000000000000')
+    }
+    finally {
+      await db.close()
+    }
+  })
+})
+
+test('without a cursor the resume point is left untouched', async () => {
+  await withLegacyDb(async (path) => {
+    const db = await createTestDb()
+    try {
+      await importSqlite(db, path)
+      assert.equal(await getMeta(db, 'jetstream_cursor'), null)
+    }
+    finally {
+      await db.close()
+    }
+  })
+})
+
+test('a table longer than one chunk is copied exactly once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'import-chunks-'))
+  try {
+    const path = join(dir, 'many.db')
+    const sqlite = new DatabaseSync(path)
+    sqlite.exec(LEGACY_SCHEMA)
+    const insert = sqlite.prepare('INSERT INTO domains (domain, first_seen_at, last_seen_at) VALUES (?, ?, ?)')
+    sqlite.exec('BEGIN')
+    for (let i = 0; i < 5001; i++) insert.run(`d${i}.example`, i, i)
+    sqlite.exec('COMMIT')
+    sqlite.close()
+
+    const db = await createTestDb()
+    try {
+      const report = await importSqlite(db, path)
+      assert.deepEqual(report.find(row => row.table === 'domains'), {
+        table: 'domains',
+        source: 5001,
+        destination: 5001,
+      })
+      const count = await db.one<{ c: number }>('SELECT COUNT(*) AS c FROM domains')
+      assert.equal(count!.c, 5001)
+    }
+    finally {
+      await db.close()
+    }
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

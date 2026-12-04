@@ -2,68 +2,77 @@
 /**
  * One-shot copy of the pre-Postgres SQLite database into `DATABASE_URL`.
  *
- *   pnpm --filter @nuxt-fyi/daemon import-sqlite /path/to/nuxt-fyi.db
+ *   pnpm --filter @nuxt-fyi/daemon import-sqlite /path/to/nuxt-fyi.db [--cursor <time_us>]
  *
- * Migrations are applied first. Every table is copied in chunks with
- * `ON CONFLICT DO NOTHING`, so a re-run after a partial import only fills the gaps.
- * `tranco_rank` is skipped: it is re-ingested from the daily Tranco list.
+ * Migrations are applied first. Every table is copied in chunks with `ON CONFLICT DO
+ * NOTHING`, so a re-run after a partial import only fills the gaps. `tranco_rank` is
+ * skipped: it is re-ingested from the daily Tranco list.
  *
  * Per-table source and destination counts are printed. A destination shortfall exits
  * non-zero, except for `version_checks`, whose old table allowed duplicate
  * `(domain, checked_at)` rows that the new unique constraint refuses.
+ *
+ * `--cursor` stores a Jetstream resume point after the copy, so the daemon can replay the
+ * firehose from the moment the SQLite file was stopped rather than starting blind.
+ *
+ * `--only` copies a subset of tables, for a quick second pass of
+ * `notifications,reply_requests` from a fresh snapshot just before cutover.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { parseArgs } from 'node:util'
 import { log } from '../log.ts'
 import { openStore } from '../store.ts'
+import { setMeta } from '../db/meta.ts'
 import type { Db } from '../db/client.ts'
 
-const INSERT_CHUNK = 200
+/** Rows per statement. The whole chunk travels as one array parameter per column. */
+const INSERT_CHUNK = 5000
+/** How often to report progress on the big tables. */
+const PROGRESS_EVERY = 100_000
 
 type Row = Record<string, unknown>
+type ColumnType = 'text' | 'bigint' | 'integer' | 'double precision'
+
+interface Column {
+  name: string
+  type: ColumnType
+}
 
 interface TableCopy {
   table: string
-  columns: string[]
+  columns: Column[]
   map?: (row: Row) => Row
 }
 
-function pick(row: Row, columns: string[]): Row {
+function columns(spec: string): Column[] {
+  return spec.split(',').map((part) => {
+    const [name, ...type] = part.trim().split(/\s+/)
+    return { name: name!, type: type.join(' ') as ColumnType }
+  })
+}
+
+function pick(row: Row, columns: Column[]): Row {
   const out: Row = {}
-  for (const column of columns) out[column] = row[column] ?? null
+  for (const column of columns) out[column.name] = row[column.name] ?? null
   return out
 }
 
-const SCAN_COLUMNS = [
-  'domain',
-  'scanned_at',
-  'is_nuxt',
-  'nuxt_version',
-  'confidence',
-  'signals',
-  'final_url',
-  'title',
-  'og_image',
-  'redirected_to',
-  'error',
-  'screenshot_key',
-  'og_image_key',
-  'nsfw_label',
-  'nsfw_score',
-  'nsfw_categories',
-  'nsfw_classified_at',
-  'outcome',
-  'block_signal',
-  'http_status',
-  'hosting_platform',
-  'hosting_cdn',
-  'alt_text',
-  'capture_quality',
-  'site_category',
-  'vision_model',
-]
+const SCAN_COLUMNS = columns(`
+  domain text, scanned_at bigint, is_nuxt integer, nuxt_version text, confidence integer,
+  signals text, final_url text, title text, og_image text, redirected_to text, error text,
+  screenshot_key text, og_image_key text, nsfw_label text, nsfw_score double precision,
+  nsfw_categories text, nsfw_classified_at bigint, outcome text, block_signal text,
+  http_status integer, hosting_platform text, hosting_cdn text, alt_text text,
+  capture_quality text, site_category text, vision_model text
+`)
+
+const VERSION_CHECK_COLUMNS = columns(`
+  domain text, checked_at bigint, is_nuxt integer, nuxt_version text, outcome text,
+  block_signal text, last_confirmed_at bigint, observations integer
+`)
 
 const COPIES: TableCopy[] = [
-  { table: 'domains', columns: ['domain', 'first_seen_at', 'last_seen_at', 'seen_count'] },
+  { table: 'domains', columns: columns('domain text, first_seen_at bigint, last_seen_at bigint, seen_count integer') },
   {
     table: 'scans',
     columns: SCAN_COLUMNS,
@@ -74,7 +83,7 @@ const COPIES: TableCopy[] = [
   },
   {
     table: 'notifications',
-    columns: ['domain', 'channel', 'claimed_at', 'posted_at'],
+    columns: columns('domain text, channel text, claimed_at bigint, posted_at bigint'),
     map: row => ({
       domain: row.domain,
       channel: row.channel,
@@ -84,19 +93,19 @@ const COPIES: TableCopy[] = [
   },
   {
     table: 'reply_requests',
-    columns: ['post_uri', 'post_cid', 'root_uri', 'root_cid', 'author_did', 'domain', 'requested_at', 'replied_at'],
+    columns: columns('post_uri text, post_cid text, root_uri text, root_cid text, author_did text, domain text, requested_at bigint, replied_at bigint'),
   },
   {
     table: 'version_checks',
-    columns: ['domain', 'checked_at', 'is_nuxt', 'nuxt_version', 'outcome', 'block_signal', 'last_confirmed_at', 'observations'],
+    columns: VERSION_CHECK_COLUMNS,
     map: row => ({
-      ...pick(row, ['domain', 'checked_at', 'is_nuxt', 'nuxt_version', 'outcome', 'block_signal', 'last_confirmed_at']),
+      ...pick(row, VERSION_CHECK_COLUMNS),
       observations: row.observations ?? 1,
     }),
   },
-  { table: 'version_snapshots', columns: ['taken_at', 'label', 'count'] },
-  { table: 'domain_events', columns: ['domain', 'at', 'kind', 'from_version', 'to_version'] },
-  { table: 'nuxt_versions', columns: ['version', 'updated_at'] },
+  { table: 'version_snapshots', columns: columns('taken_at bigint, label text, count integer') },
+  { table: 'domain_events', columns: columns('domain text, at bigint, kind text, from_version text, to_version text') },
+  { table: 'nuxt_versions', columns: columns('version text, updated_at bigint') },
 ]
 
 export interface ImportReportRow {
@@ -105,42 +114,55 @@ export interface ImportReportRow {
   destination: number
 }
 
-async function insertChunk(db: Db, table: string, columns: string[], rows: Row[]): Promise<void> {
+async function insertChunk(db: Db, copy: TableCopy, rows: Row[]): Promise<void> {
   if (rows.length === 0) return
-  const params: unknown[] = []
-  const tuples = rows.map((row) => {
-    const placeholders = columns.map((column) => {
-      params.push(row[column] ?? null)
-      return `$${params.length}`
-    })
-    return `(${placeholders.join(', ')})`
-  })
-  await db.query(
-    `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${tuples.join(', ')} ON CONFLICT DO NOTHING`,
-    params,
-  )
+  const names = copy.columns.map(column => column.name).join(', ')
+  const arrays = copy.columns.map((column, index) => `$${index + 1}::${column.type}[]`).join(', ')
+  const params = copy.columns.map(column => rows.map(row => row[column.name] ?? null))
+  await db.query(`
+    INSERT INTO ${copy.table} (${names})
+    SELECT * FROM unnest(${arrays})
+    ON CONFLICT DO NOTHING
+  `, params)
 }
 
-export async function importSqlite(db: Db, sqlitePath: string): Promise<ImportReportRow[]> {
+export interface ImportOptions {
+  /** Jetstream cursor (microseconds) to store once the copy finishes. */
+  cursor?: number
+  /** Only copy these tables, for a top-up pass before cutover. */
+  only?: string[]
+}
+
+/** Tables the import knows how to copy. */
+export const IMPORTABLE_TABLES: string[] = COPIES.map(copy => copy.table)
+
+export async function importSqlite(db: Db, sqlitePath: string, opts: ImportOptions = {}): Promise<ImportReportRow[]> {
+  const unknown = (opts.only ?? []).filter(table => !IMPORTABLE_TABLES.includes(table))
+  if (unknown.length > 0) throw new Error(`unknown table(s): ${unknown.join(', ')}`)
+  const copies = opts.only === undefined ? COPIES : COPIES.filter(copy => opts.only!.includes(copy.table))
   const sqlite = new DatabaseSync(sqlitePath, { readOnly: true })
   const report: ImportReportRow[] = []
   try {
-    for (const copy of COPIES) {
-      const statement = sqlite.prepare(`SELECT * FROM ${copy.table}`)
+    for (const copy of copies) {
       let source = 0
       let chunk: Row[] = []
-      for (const row of statement.iterate() as Iterable<Row>) {
+      for (const row of sqlite.prepare(`SELECT * FROM ${copy.table}`).iterate() as Iterable<Row>) {
         chunk.push(copy.map ? copy.map(row) : pick(row, copy.columns))
         source++
         if (chunk.length >= INSERT_CHUNK) {
-          await insertChunk(db, copy.table, copy.columns, chunk)
+          await insertChunk(db, copy, chunk)
           chunk = []
+          if (source % PROGRESS_EVERY === 0) log.info(`[import] ${copy.table}: ${source} row(s) copied`)
         }
       }
-      await insertChunk(db, copy.table, copy.columns, chunk)
+      await insertChunk(db, copy, chunk)
       const destination = await db.one<{ c: number }>(`SELECT COUNT(*) AS c FROM ${copy.table}`)
       report.push({ table: copy.table, source, destination: destination?.c ?? 0 })
       log.info(`[import] ${copy.table}: ${source} row(s) read, ${destination?.c ?? 0} in destination`)
+    }
+    if (opts.cursor !== undefined) {
+      await setMeta(db, 'jetstream_cursor', String(opts.cursor))
+      log.info(`[import] jetstream cursor set to ${opts.cursor}`)
     }
   }
   finally {
@@ -150,15 +172,49 @@ export async function importSqlite(db: Db, sqlitePath: string): Promise<ImportRe
 }
 
 async function main(): Promise<void> {
-  const sqlitePath = process.argv[2]
-  if (!sqlitePath) {
-    process.stderr.write('usage: import-sqlite <path-to-nuxt-fyi.db>\n')
-    process.exit(2)
+  const { values, positionals } = parseArgs({
+    args: process.argv.slice(2),
+    options: {
+      cursor: { type: 'string' },
+      only: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    allowPositionals: true,
+    strict: true,
+  })
+
+  const sqlitePath = positionals[0]
+  if (values.help || !sqlitePath) {
+    process.stderr.write(`usage: import-sqlite <path-to-nuxt-fyi.db> [--cursor <time_us>] [--only <table,...>]\n\n`)
+    process.stderr.write(`tables: ${IMPORTABLE_TABLES.join(', ')}\n`)
+    process.exit(values.help ? 0 : 2)
+  }
+
+  let cursor: number | undefined
+  if (values.cursor !== undefined) {
+    cursor = Number(values.cursor)
+    if (!Number.isSafeInteger(cursor) || cursor <= 0) {
+      process.stderr.write('--cursor must be a positive integer (Jetstream time_us)\n')
+      process.exit(2)
+    }
+  }
+
+  let only: string[] | undefined
+  if (values.only !== undefined) {
+    only = values.only.split(',').map(table => table.trim()).filter(Boolean)
+    const unknown = only.filter(table => !IMPORTABLE_TABLES.includes(table))
+    if (only.length === 0 || unknown.length > 0) {
+      process.stderr.write(`--only must list known tables (${IMPORTABLE_TABLES.join(', ')})\n`)
+      process.exit(2)
+    }
   }
 
   const db = await openStore()
   try {
-    const report = await importSqlite(db, sqlitePath)
+    const report = await importSqlite(db, sqlitePath, {
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(only === undefined ? {} : { only }),
+    })
     let shortfall = false
     for (const row of report) {
       const missing = row.source - row.destination
