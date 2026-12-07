@@ -7,6 +7,7 @@
  * every write goes through here and the raw observation is kept separately in
  * `version_checks` for history and churn derivation.
  */
+import type { NuxtModule } from './modules.ts'
 import type { DetectionOutcome } from './scan/index.ts'
 import type { ScanRow } from './store.ts'
 
@@ -15,6 +16,7 @@ export interface MergedDetection {
   nuxtVersion: string | null
   confidence: number
   signals: string
+  modules: NuxtModule[] | null
   /** We kept a prior Nuxt hit despite this observation reading as non-Nuxt. */
   heldDowngrade: boolean
   /** We kept a prior version because this observation couldn't re-detect one. */
@@ -28,7 +30,7 @@ export interface MergeOptions {
 }
 
 export function mergeDetection(
-  existing: Pick<ScanRow, 'is_nuxt' | 'nuxt_version' | 'confidence' | 'signals'> | undefined,
+  existing: Pick<ScanRow, 'is_nuxt' | 'nuxt_version' | 'confidence' | 'signals' | 'modules'> | undefined,
   fresh: DetectionOutcome,
   options: MergeOptions = {},
 ): MergedDetection {
@@ -40,6 +42,7 @@ export function mergeDetection(
       nuxtVersion: fresh.detection.nuxtVersion,
       confidence: fresh.detection.confidence,
       signals: freshSignals,
+      modules: fresh.modules,
       heldDowngrade: false,
       heldVersion: false,
     }
@@ -50,6 +53,7 @@ export function mergeDetection(
     nuxtVersion: existing.nuxt_version,
     confidence: existing.confidence,
     signals: existing.signals,
+    modules: existing.modules,
     heldDowngrade,
     heldVersion: false,
   })
@@ -68,6 +72,8 @@ export function mergeDetection(
     nuxtVersion: fresh.detection.nuxtVersion ?? (fresh.detection.isNuxt ? existing.nuxt_version : null),
     confidence: fresh.detection.confidence,
     signals: freshSignals,
+    // A confirmed hit whose markup couldn't be read this time keeps the modules it had.
+    modules: fresh.detection.isNuxt ? fresh.modules ?? existing.modules : null,
     heldDowngrade: false,
     heldVersion,
   }

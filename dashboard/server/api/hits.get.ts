@@ -2,6 +2,7 @@ import { defineCachedFunction } from 'nitro/cache'
 import { defineEventHandler, getQuery } from 'nuxt/server'
 import type { HitsResponse, Signal } from '#shared/api'
 import { isSiteCategory, type SiteCategory } from '#shared/utils/categories'
+import { isNuxtModule, type NuxtModule } from '#shared/utils/modules'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 import { one, query, type ScanRow } from '../utils/db'
 import { fixtureHits } from '../utils/fixtures'
@@ -26,12 +27,13 @@ interface HitsParams {
   page: number
   version: string | null
   category: SiteCategory | null
+  module: NuxtModule | null
   sortKey: string
   order: 'ASC' | 'DESC'
   q: string
 }
 
-async function queryHits ({ page, version, category, sortKey, order, q }: HitsParams): Promise<HitsResponse> {
+async function queryHits ({ page, version, category, module, sortKey, order, q }: HitsParams): Promise<HitsResponse> {
   const sortCol = SORTS[sortKey]!
   // Rank 1 = most popular, so the natural order is ascending; unranked rows go last.
   const isRank = sortKey === 'rank'
@@ -56,6 +58,11 @@ async function queryHits ({ page, version, category, sortKey, order, q }: HitsPa
     where += ` AND s.site_category = $${params.length}`
   }
 
+  if (module) {
+    params.push(module)
+    where += ` AND $${params.length} = ANY(s.modules)`
+  }
+
   if (q) {
     const term = `%${escapeLike(q).toLowerCase()}%`
     params.push(term)
@@ -66,11 +73,11 @@ async function queryHits ({ page, version, category, sortKey, order, q }: HitsPa
 
   const [totalRow, rows] = await Promise.all([
     one<{ c: number }>(`SELECT COUNT(*) AS c FROM scans s WHERE ${where}`, params),
-    query<Pick<ScanRow, 'domain' | 'scanned_at' | 'nuxt_version' | 'confidence' | 'signals' | 'final_url' | 'title' | 'og_image' | 'screenshot_key' | 'og_image_key' | 'nsfw_label' | 'alt_text' | 'capture_quality' | 'site_category'> & { seen_count: number | null, tranco_rank_value: number | null }>(`
+    query<Pick<ScanRow, 'domain' | 'scanned_at' | 'nuxt_version' | 'confidence' | 'signals' | 'final_url' | 'title' | 'og_image' | 'screenshot_key' | 'og_image_key' | 'nsfw_label' | 'alt_text' | 'capture_quality' | 'site_category' | 'modules'> & { seen_count: number | null, tranco_rank_value: number | null }>(`
       SELECT s.domain, s.scanned_at, s.nuxt_version, s.confidence, s.signals,
              s.final_url, s.title, s.og_image,
              s.screenshot_key, s.og_image_key, s.nsfw_label,
-             s.alt_text, s.capture_quality, s.site_category,
+             s.alt_text, s.capture_quality, s.site_category, s.modules,
              d.seen_count,
              COALESCE(tw.rank, ta.rank) AS tranco_rank_value
       FROM scans s
@@ -109,6 +116,7 @@ async function queryHits ({ page, version, category, sortKey, order, q }: HitsPa
         captureQuality: r.capture_quality,
       }),
       siteCategory: r.site_category,
+      modules: r.modules,
       seenCount: r.seen_count,
       rank: r.tranco_rank_value,
     })),
@@ -118,16 +126,18 @@ async function queryHits ({ page, version, category, sortKey, order, q }: HitsPa
 const queryHitsCached = defineCachedFunction(queryHits, {
   swr: true,
   maxAge: 1,
-  getKey: ({ page, version, category, sortKey, order }) =>
-    `hits:${page}:${version ?? 'all'}:${category ?? 'all'}:${sortKey}:${order.toLowerCase()}`,
+  getKey: ({ page, version, category, module, sortKey, order }) =>
+    `hits:${page}:${version ?? 'all'}:${category ?? 'all'}:${module ?? 'all'}:${sortKey}:${order.toLowerCase()}`,
 })
 
 export default defineEventHandler((event): HitsResponse | Promise<HitsResponse> => {
   const eventQuery = getQuery(event)
   const category = isSiteCategory(eventQuery.category) ? eventQuery.category : null
+  const module = isNuxtModule(eventQuery.module) ? eventQuery.module : null
   if (process.env.NUXT_FIXTURES) {
-    if (!category) return fixtureHits
-    const hits = fixtureHits.hits.filter(hit => hit.siteCategory === category)
+    if (!category && !module) return fixtureHits
+    const hits = fixtureHits.hits.filter(hit =>
+      (!category || hit.siteCategory === category) && (!module || !!hit.modules?.includes(module)))
     return { ...fixtureHits, total: hits.length, pageCount: Math.min(1, hits.length), hits }
   }
   const page = Math.max(1, Number(eventQuery.page) || 1)
@@ -137,7 +147,7 @@ export default defineEventHandler((event): HitsResponse | Promise<HitsResponse> 
   const order = orderRaw === 'asc' ? 'ASC' : 'DESC'
   const q = sanitizeSearchTerm(eventQuery.q)
 
-  const params: HitsParams = { page, version, category, sortKey, order, q }
+  const params: HitsParams = { page, version, category, module, sortKey, order, q }
   // Filtered queries skip the cache: `q` is a user-supplied free-form string, so caching
   // it would let arbitrary requests mint unbounded cache entries.
   return q ? queryHits(params) : queryHitsCached(params)

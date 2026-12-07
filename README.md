@@ -13,6 +13,7 @@ The [public dashboard](https://nuxt.fyi/) shows everything that's been detected,
 ## Features
 
 - Detection signals across HTML and a Playwright runtime probe (`<div id="__nuxt">`, `__NUXT_DATA__`, `window.__NUXT__`, `meta[name=generator]`, `/_nuxt/` assets)
+- Nuxt module detection from the same HTML (`@nuxt/ui`, `@nuxt/icon`, `@nuxtjs/color-mode`, `nuxt-og-image`, `nuxt-schema-org`)
 - Screenshots taken in a persistent Chromium context, with layered cookie-banner suppression (GTM consent cookie, CSS overlay, and a pinned [`I-Still-Dont-Care-About-Cookies`](https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies) extension)
 - Discord + Bluesky notifications with rate-limit-aware posting
 - @-mention triggered replies: tag the bot on Bluesky with a URL and it replies with the scan result + screenshot, scanning on the spot if it's a domain we haven't seen yet
@@ -124,6 +125,27 @@ with `AI_GATEWAY_API_KEY` in the deployed scanner. Both only affect new captures
 edge is over 2,048px before the model call. An image that cannot be decoded is passed
 through unchanged.
 
+## Module detection
+
+Confirmed hits also record the Nuxt modules their HTML gives away, in `scans.modules`
+(`services/daemon/src/scan/modules.ts`). Each module is matched on a marker it renders
+with its default options:
+
+| module | marker |
+| --- | --- |
+| `@nuxt/ui` | `<style id="nuxt-ui-colors">` from its colors plugin |
+| `@nuxt/icon` | `class="iconify i-<prefix>:<name>"` rendered in CSS mode |
+| `@nuxtjs/color-mode` | `__NUXT_COLOR_MODE__` in the inline script |
+| `nuxt-og-image` | an `og:image` served from `/_og/d/`, `/_og/s/` or `/__og-image__/` |
+| `nuxt-schema-org` | `<script data-nuxt-schema-org>` |
+
+Detection only reads the document the scan already fetched, so client-only apps and modules
+that leave nothing in the HTML aren't detected. A walled page keeps the modules of the
+last readable scan, and a site that stops being Nuxt clears them. `modules` is null for
+rows that were never read and an empty array when nothing matched. The list is returned as
+`modules` by `/api/hits` and `/api/hits/:domain`, and `/api/hits?module=@nuxt/ui` lists
+only the sites using it.
+
 ## Architecture
 
 One Vercel project (`nuxt-js/nuxt.fyi`, Root Directory = repo root, region `iad1`), with
@@ -226,9 +248,14 @@ pnpm backfill-nsfw --concurrency=2
 # live page is fetched for its text, and only site_category is written. Add --all after
 # changing the category list or prompt, and --after=<domain> to resume an interrupted run.
 pnpm backfill-categories --concurrency=2
+
+# Read the modules of confirmed hits scanned before module detection existed. Only the
+# HTML is fetched and only modules is written. Add --all after adding a module, and
+# --after=<domain> to resume an interrupted run.
+pnpm backfill-modules --concurrency=8
 ```
 
-All three support `--limit=N` and `--dry-run`.
+All four support `--limit=N` and `--dry-run`.
 
 ## Admin CLI
 

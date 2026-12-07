@@ -65,6 +65,7 @@ export interface ScanRow {
   http_status: number | null
   hosting_platform: string | null
   hosting_cdn: string | null
+  modules: string[] | null
   alt_text: string | null
   capture_quality: string | null
   site_category: string | null

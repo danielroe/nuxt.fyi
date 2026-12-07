@@ -45,6 +45,7 @@ const EMPTY_SCAN: Omit<ScanRow, 'domain' | 'scanned_at' | 'is_nuxt' | 'confidenc
   http_status: 200,
   hosting_platform: null,
   hosting_cdn: null,
+  modules: null,
   alt_text: null,
   capture_quality: null,
   site_category: null,

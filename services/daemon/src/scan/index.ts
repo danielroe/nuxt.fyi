@@ -8,6 +8,8 @@ import { parse as parseHost } from 'tldts'
 import type { DetectionResult, DetectionSignal } from './detect.ts'
 import type { BlockSignal } from './block.ts'
 import { uploadOgImage } from '../imagekit.ts'
+import type { NuxtModule } from '../modules.ts'
+import { detectModules } from './modules.ts'
 
 /** How the scan attempt itself went, independent of whether the site is Nuxt.
  *  `blocked` means a bot-mitigation wall answered instead of the real page, so the
@@ -22,6 +24,9 @@ export interface ScanOutcome {
   httpStatus: number | null
   hostingPlatform: string | null
   hostingCdn: string | null
+  /** Known Nuxt modules found in the page markup. Empty when the page was read and none
+   *  matched, null when it couldn't be read (block wall, redirect, error) or isn't Nuxt. */
+  modules: NuxtModule[] | null
   finalUrl: string | null
   title: string | null
   /** og:description / twitter:description / <meta name="description">, trimmed. */
@@ -115,6 +120,8 @@ export interface DetectionOutcome {
   httpStatus: number | null
   hostingPlatform: string | null
   hostingCdn: string | null
+  /** See `ScanOutcome.modules`. */
+  modules: NuxtModule[] | null
   finalUrl: string | null
   title: string | null
   description: string | null
@@ -134,6 +141,7 @@ function emptyDetectionOutcome(domain: string, error: string | null): DetectionO
     httpStatus: null,
     hostingPlatform: null,
     hostingCdn: null,
+    modules: null,
     finalUrl: null,
     title: null,
     description: null,
@@ -181,6 +189,7 @@ export async function detectDomain(domain: string, options: DetectOptions = {}):
       httpStatus: html.status,
       hostingPlatform: html.hosting.platform,
       hostingCdn: html.hosting.cdn,
+      modules: null,
       finalUrl: html.finalUrl,
       title: html.title,
       description: html.description,
@@ -256,6 +265,8 @@ export async function detectDomain(domain: string, options: DetectOptions = {}):
     httpStatus: html.status,
     hostingPlatform: html.hosting.platform,
     hostingCdn: html.hosting.cdn,
+    // A wall can pass detection through the probes, but its markup isn't the site's.
+    modules: detection.isNuxt && !html.blockSignal ? detectModules(html.html) : null,
     finalUrl: html.finalUrl,
     title: html.title,
     description: html.description,

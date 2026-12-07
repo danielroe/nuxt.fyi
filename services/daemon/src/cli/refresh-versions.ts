@@ -152,6 +152,7 @@ async function refresh(candidate: (typeof candidates)[number]): Promise<void> {
         httpStatus: outcome.httpStatus,
         hostingPlatform: outcome.hostingPlatform,
         hostingCdn: outcome.hostingCdn,
+        modules: merged.modules,
       })
     }
   }

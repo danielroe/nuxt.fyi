@@ -36,6 +36,10 @@ const expected: Record<string, Array<[string, 'function' | 'object']>> = {
     ['SITE_CATEGORIES', 'object'],
     ['isSiteCategory', 'function'],
   ],
+  modules: [
+    ['NUXT_MODULES', 'object'],
+    ['isNuxtModule', 'function'],
+  ],
 }
 
 for (const [subpath, exports] of Object.entries(expected)) {
