@@ -21,7 +21,7 @@
     "@vercel/functions": "^3.12.1",
     "defu": "^6.1.7",
     "nitro": "^3.0.261103-rc",
-    "nuxt": "npm:nuxt-nightly@5.0.0-2612051943-342878d",
+    "nuxt": "npm:nuxt-nightly@5.0.0-2612060857-d98b09d",
     "vue": "^3.5.0",
     "vue-router": "^5.0.7"
   },
