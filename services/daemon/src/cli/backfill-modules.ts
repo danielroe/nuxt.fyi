@@ -18,6 +18,7 @@
  *   --dry-run         report what would change without writing
  */
 import { parseArgs } from 'node:util'
+import { parse as parseHost } from 'tldts'
 import { log } from '../log.ts'
 import { scanHtml } from '../scan/html.ts'
 import { detectModules } from '../scan/modules.ts'
@@ -36,10 +37,15 @@ const { values } = parseArgs({
 })
 
 const CONCURRENCY = Math.max(1, Number(values.concurrency) || 8)
-const LIMIT = values.limit ? Math.max(1, Number(values.limit)) : null
+const LIMIT = values.limit ? Number(values.limit) : null
 const AFTER = values.after ?? null
 const ALL = !!values.all
 const DRY_RUN = !!values['dry-run']
+
+if (LIMIT !== null && !(Number.isInteger(LIMIT) && LIMIT > 0)) {
+  process.stderr.write(`[backfill-modules] --limit must be a positive integer, got ${values.limit}\n`)
+  process.exit(1)
+}
 
 const db = await openStore()
 
@@ -51,6 +57,7 @@ let done = 0
 const finished: boolean[] = rows.map(() => false)
 let resumeIndex = -1
 let written = 0
+let skipped = 0
 let failures = 0
 const counts = new Map<string, number>()
 
@@ -63,14 +70,22 @@ async function processRow(index: number): Promise<void> {
       failures++
       return
     }
+    // A site that now redirects elsewhere would record the destination's modules.
+    const destination = parseHost(new URL(page.finalUrl).hostname).domain
+    if (destination && destination !== (parseHost(row.domain).domain || row.domain)) {
+      log.debug(`[backfill-modules] ${row.domain} redirects to ${destination}, skipping`)
+      skipped++
+      return
+    }
     const modules = detectModules(page.html)
     for (const name of modules) counts.set(name, (counts.get(name) ?? 0) + 1)
     if (DRY_RUN) {
       log.info(`[backfill-modules] ${row.domain}: ${modules.join(', ') || 'none'}`)
       return
     }
-    await recordModules(row.domain, modules)
-    written++
+    // A scan since the row was listed may have downgraded it, which is not ours to undo.
+    if (await recordModules(row.domain, modules)) written++
+    else skipped++
   }
   catch (err) {
     log.debug(`[backfill-modules] ${row.domain} fetch failed: ${(err as Error).message}`)
@@ -82,7 +97,7 @@ async function processRow(index: number): Promise<void> {
     while (finished[resumeIndex + 1]) resumeIndex++
     if (done % 100 === 0 || done === rows.length) {
       const resume = resumeIndex >= 0 ? `, resume with --after=${rows[resumeIndex]!.domain}` : ''
-      log.info(`[backfill-modules] ${done}/${rows.length} processed (written=${written} failures=${failures}${resume})`)
+      log.info(`[backfill-modules] ${done}/${rows.length} processed (written=${written} skipped=${skipped} failures=${failures}${resume})`)
     }
   }
 }
@@ -99,4 +114,4 @@ await Promise.all(workers)
 await db.close()
 
 const breakdown = [...counts].sort((a, b) => b[1] - a[1]).map(([name, count]) => `${name}=${count}`).join(' ')
-log.info(`[backfill-modules] done. written=${written} failures=${failures}${breakdown ? ` (${breakdown})` : ''}`)
+log.info(`[backfill-modules] done. written=${written} skipped=${skipped} failures=${failures}${breakdown ? ` (${breakdown})` : ''}`)

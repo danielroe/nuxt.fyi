@@ -26,7 +26,7 @@ test('a bare Nuxt shell has no modules', () => {
   assert.deepEqual(detectModules(`<div id="__nuxt"></div><script id="__NUXT_DATA__">[]</script>`), [])
 })
 
-test('nuxt-og-image is read from the og:image URL, including the pre-v6 path', () => {
+test('nuxt-og-image is read from the og:image URL, including the older path', () => {
   assert.deepEqual(
     detectModules(`<meta property="og:image" content="https://example.com/__og-image__/image/og.png">`),
     ['nuxt-og-image'],

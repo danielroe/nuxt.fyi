@@ -136,7 +136,7 @@ with its default options:
 | `@nuxt/ui` | `<style id="nuxt-ui-colors">` from its colors plugin |
 | `@nuxt/icon` | `class="iconify i-<prefix>:<name>"` rendered in CSS mode |
 | `@nuxtjs/color-mode` | `__NUXT_COLOR_MODE__` in the inline script |
-| `nuxt-og-image` | an `og:image` served from `/_og/` or `/__og-image__/` |
+| `nuxt-og-image` | an `og:image` served from `/_og/d/`, `/_og/s/` or `/__og-image__/` |
 | `nuxt-schema-org` | `<script data-nuxt-schema-org>` |
 
 Detection only reads the document the scan already fetched, so client-only apps and modules

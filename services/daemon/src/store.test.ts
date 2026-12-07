@@ -451,8 +451,25 @@ test('the module backfill lists unread confirmed hits and writes only modules', 
   const all = (await store.listModuleBackfillRows({ all: true })).filter(row => row.domain.startsWith('modules-'))
   assert.deepEqual(all.map(row => row.domain), ['modules-a.example', 'modules-b.example'])
 
-  await store.recordModules('modules-a.example', [])
+  assert.equal(await store.recordModules('modules-a.example', []), true)
   const row = await store.getScan('modules-a.example')
   assert.deepEqual(row?.modules, [])
   assert.equal(row?.nuxt_version, '4.0.0')
+
+  assert.equal(await store.recordModules('modules-c.example', ['@nuxt/ui']), false)
+  assert.equal((await store.getScan('modules-c.example'))?.modules, null)
+})
+
+test('a full scan write keeps the modules of a hit it could not read and clears them on a non-Nuxt row', async () => {
+  const base = (await store.getScan('vision.example'))!
+  await store.recordScan({ ...base, domain: 'full-scan.example', modules: ['@nuxt/ui'] })
+  await store.recordScan({ ...base, domain: 'full-scan.example', modules: null })
+  assert.deepEqual((await store.getScan('full-scan.example'))?.modules, ['@nuxt/ui'])
+
+  await store.recordScan({ ...base, domain: 'full-scan.example', modules: [] })
+  assert.deepEqual((await store.getScan('full-scan.example'))?.modules, [])
+
+  await store.recordScan({ ...base, domain: 'full-scan.example', modules: ['@nuxt/ui'] })
+  await store.recordScan({ ...base, domain: 'full-scan.example', is_nuxt: 0, modules: null })
+  assert.equal((await store.getScan('full-scan.example'))?.modules, null)
 })

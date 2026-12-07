@@ -416,9 +416,16 @@ export async function listModuleBackfillRows(options: { all?: boolean, after?: s
   `, params)
 }
 
-/** Modules-only update for the module backfill. */
-export async function recordModules(domain: string, modules: NuxtModule[]): Promise<void> {
-  await getDb().query('UPDATE scans SET modules = $1 WHERE domain = $2', [modules, domain])
+/**
+ * Modules-only update for the module backfill. Skipped, returning false, when the row is no
+ * longer a confirmed hit, so a downgrade written since the row was listed stands.
+ */
+export async function recordModules(domain: string, modules: NuxtModule[]): Promise<boolean> {
+  const rows = await getDb().query<{ domain: string }>(
+    'UPDATE scans SET modules = $1 WHERE domain = $2 AND is_nuxt = 1 AND redirected_to IS NULL RETURNING domain',
+    [modules, domain],
+  )
+  return rows.length > 0
 }
 
 export async function recordScan(
@@ -453,7 +460,8 @@ export async function recordScan(
       capture_quality = excluded.capture_quality,
       site_category = excluded.site_category,
       vision_model = excluded.vision_model,
-      modules = excluded.modules
+      -- A hit whose markup couldn't be read keeps the modules of the last readable scan.
+      modules = CASE WHEN excluded.is_nuxt = 1 THEN COALESCE(excluded.modules, scans.modules) ELSE excluded.modules END
   `, [
     row.domain,
     row.scanned_at ?? Date.now(),

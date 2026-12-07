@@ -13,7 +13,7 @@ const DETECTORS: Record<NuxtModule, (html: string) => boolean> = {
   '@nuxt/icon': html => /class=["']iconify i-[\w-]+:[\w-]/.test(html),
   // The inline script that applies the preference before hydration.
   '@nuxtjs/color-mode': html => html.includes('__NUXT_COLOR_MODE__'),
-  // Generated images are served from `/_og/` (v6+) or `/__og-image__/` (up to v5).
+  // Generated images are served from `/_og/d/` or `/_og/s/`, or `/__og-image__/` in older versions.
   'nuxt-og-image': (html) => {
     const image = extractMeta(html, 'og:image')
     return !!image && /\/(?:_og\/[ds]\/|__og-image__\/)/.test(image)
