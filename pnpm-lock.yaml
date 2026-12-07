@@ -254,13 +254,13 @@ importers:
         version: 7.6.5
     devDependencies:
       '@electric-sql/pglite':
-        specifier: ^0.6.1
+        specifier: 0.6.1
         version: 0.6.1
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
       '@types/pg':
-        specifier: ^8.23.1
+        specifier: 8.23.1
         version: 8.23.1
       typescript:
         specifier: 6.0.3
