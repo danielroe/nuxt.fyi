@@ -178,6 +178,7 @@ test('detection, capture and vision writes share one row without clobbering each
     httpStatus: 200,
     hostingPlatform: 'vercel',
     hostingCdn: 'cloudflare',
+    modules: ['@nuxt/ui', '@nuxt/icon'],
   })
   await store.recordCapture({
     domain: 'vision.example',
@@ -208,6 +209,7 @@ test('detection, capture and vision writes share one row without clobbering each
   assert.equal(row?.nsfw_score, 0.7)
   assert.equal(row?.error, 'detect-warn')
   assert.equal(row?.hosting_platform, 'vercel')
+  assert.deepEqual(row?.modules, ['@nuxt/ui', '@nuxt/icon'])
 })
 
 test('a category-only update leaves the other vision fields alone', async () => {
@@ -227,6 +229,7 @@ test('a category-only update leaves the other vision fields alone', async () => 
     httpStatus: 200,
     hostingPlatform: null,
     hostingCdn: null,
+    modules: null,
   })
   await store.recordCapture({
     domain: 'category.example',
@@ -294,6 +297,7 @@ test('bootstrapObservations, replaceDerivedHistory and the history readers round
     httpStatus: 200,
     hostingPlatform: null,
     hostingCdn: null,
+    modules: null,
   })
 
   assert.ok(await store.bootstrapObservations() >= 1)
@@ -331,6 +335,7 @@ test('recordRescanImage writes the vision columns and replaces the whole NSFW gr
     httpStatus: 200,
     hostingPlatform: null,
     hostingCdn: null,
+    modules: null,
   })
   await store.recordNsfwClassification({
     domain: 'rescan.example',
@@ -419,4 +424,35 @@ test('a rescan that could not classify leaves the existing classification alone'
     error: 'screenshot: scanner unavailable',
   })
   assert.equal((await store.getScan('rescan.example'))?.nsfw_score, 0.66)
+})
+
+test('the module backfill lists unread confirmed hits and writes only modules', async () => {
+  const detection = {
+    isNuxt: true,
+    nuxtVersion: '4.0.0',
+    confidence: 10,
+    signals: '[]',
+    title: null,
+    ogImage: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok' as const,
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  }
+  await store.recordDetection({ ...detection, domain: 'modules-a.example', finalUrl: 'https://modules-a.example/', modules: null })
+  await store.recordDetection({ ...detection, domain: 'modules-b.example', finalUrl: 'https://modules-b.example/', modules: ['@nuxt/ui'] })
+  await store.recordDetection({ ...detection, domain: 'modules-c.example', finalUrl: 'https://modules-c.example/', modules: null, isNuxt: false })
+
+  const pending = (await store.listModuleBackfillRows()).filter(row => row.domain.startsWith('modules-'))
+  assert.deepEqual(pending.map(row => row.domain), ['modules-a.example'])
+  const all = (await store.listModuleBackfillRows({ all: true })).filter(row => row.domain.startsWith('modules-'))
+  assert.deepEqual(all.map(row => row.domain), ['modules-a.example', 'modules-b.example'])
+
+  await store.recordModules('modules-a.example', [])
+  const row = await store.getScan('modules-a.example')
+  assert.deepEqual(row?.modules, [])
+  assert.equal(row?.nuxt_version, '4.0.0')
 })

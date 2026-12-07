@@ -83,6 +83,7 @@ test('a failed transaction rolls back every store write made inside it', async (
       httpStatus: 200,
       hostingPlatform: null,
       hostingCdn: null,
+      modules: null,
     })
     await store.enqueueOutbox({ topic: 'capture', payload: '{}', idempotencyKey: 'capture:tx-rollback.example:2026-01-01' })
     throw new Error('boom')

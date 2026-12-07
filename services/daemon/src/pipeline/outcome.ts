@@ -25,6 +25,7 @@ export function outcomeFromScan(scan: ScanRow): ScanOutcome {
     httpStatus: scan.http_status,
     hostingPlatform: scan.hosting_platform,
     hostingCdn: scan.hosting_cdn,
+    modules: scan.modules,
     finalUrl: scan.final_url,
     title: scan.title,
     description: null,
