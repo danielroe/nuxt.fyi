@@ -38,7 +38,7 @@
     "decode-entities": "node --env-file-if-exists=../../.env src/cli/decode-entities.ts"
   },
   "dependencies": {
-    "@atproto/api": "^0.32.0",
+    "@atproto/api": "^0.33.0",
     "@imagekit/nodejs": "^7.6.2",
     "@vercel/oidc": "^5.0.1",
     "@vercel/queue": "^0.11.1",
