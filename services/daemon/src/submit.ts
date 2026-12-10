@@ -1,4 +1,4 @@
-import { config } from './config.ts'
+import { config, scanFreshnessMs } from './config.ts'
 import { canonicalDomain, normaliseUrl, shouldSkipDomain } from './domains.ts'
 import { idempotencyKey, type Messages, type Publisher } from './pipeline/index.ts'
 import type { ScanRow } from './store.ts'
@@ -8,8 +8,8 @@ export interface SubmitDeps {
   publish: Publisher
   /** Looks up an existing scan so recently-scanned domains skip the queue. */
   getScan: (domain: string) => Promise<ScanRow | undefined>
-  /** Tracks the submission in the `domains` table so it shows up on /recent. */
-  recordDomainSeen: (domain: string) => Promise<void>
+  /** Records a new domain with zero Bluesky sightings so it shows up on /recent without inflating seen_count. */
+  recordDomainIfNew: (domain: string) => Promise<void>
   /** Defaults to Date.now. */
   now?: () => number
 }
@@ -55,11 +55,12 @@ export async function decideSubmit(input: unknown, deps: SubmitDeps): Promise<Su
     return { status: 400, body: { ok: false, error: 'domain is on the global skip list' } }
   }
 
-  await deps.recordDomainSeen(domain)
+  await deps.recordDomainIfNew(domain)
 
   const existing = await deps.getScan(domain)
   const now = deps.now?.() ?? Date.now()
-  if (existing && now - existing.scanned_at < config.rescanAfterMs) {
+  const freshness = scanFreshnessMs(existing?.outcome, config.rescanAfterMs)
+  if (existing && now - existing.scanned_at < freshness) {
     return {
       status: 200,
       body: {
@@ -73,6 +74,7 @@ export async function decideSubmit(input: unknown, deps: SubmitDeps): Promise<Su
   }
 
   const detect: Messages['detect'] = { domain, reason: 'submit' }
-  await deps.publish.send('detect', detect, { idempotencyKey: idempotencyKey('detect', detect, now) })
+  const retryOf = existing?.outcome === 'error' ? existing.scanned_at : undefined
+  await deps.publish.send('detect', detect, { idempotencyKey: idempotencyKey('detect', detect, now, retryOf) })
   return { status: 200, body: { ok: true, domain, status: 'queued' } }
 }

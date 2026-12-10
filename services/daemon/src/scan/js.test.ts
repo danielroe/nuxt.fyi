@@ -120,3 +120,10 @@ test('scanJsText does NOT read a sibling package spec as Nuxt core', () => {
 test('scanJsText extracts the nuxtVersion assignment shape', () => {
   assert.equal(scanJsText(`const nuxtVersion="4.1.2";`).nuxtVersion, '4.1.2')
 })
+
+test('pickEntryChunks handles repeated unclosed modulepreload links and long tags without stalling', () => {
+  const unclosed = `${'<link rel="modulepreload" '.repeat(2_000)}><link rel="modulepreload" href="/_nuxt/entry.abc.js">`
+  const singleLong = `<link ${'rel="modulepreload" '.repeat(4_000)}>`
+  assert.deepEqual(pickEntryChunks(unclosed, 'https://example.com/'), ['https://example.com/_nuxt/entry.abc.js'])
+  assert.deepEqual(pickEntryChunks(singleLong, 'https://example.com/'), [])
+})

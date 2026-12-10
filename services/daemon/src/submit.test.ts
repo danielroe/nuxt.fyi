@@ -21,7 +21,7 @@ function makeDeps(overrides: Partial<SubmitDeps> = {}): { deps: SubmitDeps, publ
   const deps: SubmitDeps = {
     publish: overrides.publish ?? publish,
     getScan: overrides.getScan ?? (async () => undefined),
-    recordDomainSeen: overrides.recordDomainSeen ?? (async (domain) => { seen.push(domain) }),
+    recordDomainIfNew: overrides.recordDomainIfNew ?? (async (domain) => { seen.push(domain) }),
     now: overrides.now ?? (() => Date.now()),
   }
   return { deps, published, seen }
@@ -171,4 +171,54 @@ test('measures scan freshness from after the scan lookup', async () => {
   const r = await decideSubmit('https://nuxt.com', deps)
   assert.equal(r.body.ok && r.body.status, 'queued')
   assert.equal(published.length, 1)
+})
+
+test('allows resubmitting an errored scan after errorRescanAfterMs with a bounded fresh key', async () => {
+  const now = 1_800_000_000_000
+  const { config } = await import('./config.ts')
+  const failedAt = now - config.errorRescanAfterMs - 1_000
+  const failed: ScanRow = {
+    ...EMPTY_SCAN,
+    domain: 'flaky-site.com',
+    scanned_at: failedAt,
+    is_nuxt: 0,
+    confidence: 0,
+    signals: '[]',
+    outcome: 'error',
+    error: 'timeout',
+    http_status: null,
+  }
+  const { deps, published } = makeDeps({ now: () => now, getScan: async () => failed })
+  const r = await decideSubmit('https://flaky-site.com', deps)
+  assert.equal(r.status, 200)
+  assert.equal(r.body.ok && r.body.status, 'queued')
+  assert.equal(published.length, 1)
+  assert.ok(published[0]!.key!.endsWith(`:${failedAt}`))
+
+  const longHost = `${'a'.repeat(55)}.${'b'.repeat(55)}.${'c'.repeat(55)}.${'d'.repeat(55)}.com`
+  const longDeps = makeDeps({ now: () => now, getScan: async () => ({ ...failed, domain: longHost }) })
+  const longRes = await decideSubmit(`https://${longHost}`, longDeps.deps)
+  assert.equal(longRes.status, 200)
+  assert.ok(longDeps.published[0]!.key!.length <= 256)
+})
+
+test('keeps blocked scans on the normal rescan cooldown', async () => {
+  const now = 1_800_000_000_000
+  const { config } = await import('./config.ts')
+  const blocked: ScanRow = {
+    ...EMPTY_SCAN,
+    domain: 'walled-site.com',
+    scanned_at: now - config.errorRescanAfterMs - 1_000,
+    is_nuxt: 0,
+    confidence: 0,
+    signals: '[]',
+    outcome: 'blocked',
+    block_signal: 'cloudflare-challenge',
+    http_status: 403,
+  }
+  const { deps, published } = makeDeps({ now: () => now, getScan: async () => blocked })
+  const r = await decideSubmit('https://walled-site.com', deps)
+  assert.equal(r.status, 200)
+  assert.equal(r.body.ok && r.body.status, 'recently-scanned')
+  assert.deepEqual(published, [])
 })

@@ -54,8 +54,9 @@ const batcher = new FirehoseBatcher({
   db,
   flushMs: config.firehoseFlushMs,
   rescanAfterMs: config.rescanAfterMs,
-  enqueue: (domain) => {
-    track(publishFirehoseDetect(publisher, domain, Date.now()))
+  errorRescanAfterMs: config.errorRescanAfterMs,
+  enqueue: (domain, retryOf) => {
+    track(publishFirehoseDetect(publisher, domain, Date.now(), retryOf))
   },
 })
 

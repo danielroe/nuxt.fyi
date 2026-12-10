@@ -17,6 +17,7 @@ export const config = {
   firehoseFlushMs: num(process.env.FIREHOSE_FLUSH_MS, 2000),
   discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || '',
   rescanAfterMs: num(process.env.RESCAN_AFTER_MS, 30 * 24 * 60 * 60 * 1000),
+  errorRescanAfterMs: num(process.env.ERROR_RESCAN_AFTER_MS, 60 * 60 * 1000),
   /** How old a stored scan may be before an @-mention gets a fresh scan instead of the
    *  cached result. Tighter than `rescanAfterMs` because the requester asked directly. */
   replyFreshnessMs: num(process.env.REPLY_FRESHNESS_MS, 24 * 60 * 60 * 1000),
@@ -47,3 +48,11 @@ export const config = {
 } as const
 
 export type Config = typeof config
+
+export function scanFreshnessMs(
+  outcome: string | null | undefined,
+  normalMs: number,
+  errorMs: number = config.errorRescanAfterMs,
+): number {
+  return outcome === 'error' ? Math.min(normalMs, errorMs) : normalMs
+}

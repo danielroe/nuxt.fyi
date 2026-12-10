@@ -347,3 +347,19 @@ test('a safe Discord post keeps preferring the og:image over a usable screenshot
   const form = fetched.discord[0]!
   assert.deepEqual(discordPayload(form).embeds[0]!.image, { url: OG_URL })
 })
+
+test('Discord truncates embed titles and version fields without splitting surrogate pairs', async () => {
+  await notifyDiscord(outcome({
+    title: `${'A'.repeat(254)}\u{1F600}BC`,
+    detection: { isNuxt: true, confidence: 15, nuxtVersion: `3.${'9'.repeat(1100)}`, signals: [] },
+  }))
+
+  const payload = JSON.parse(String(fetched.discord[0]!.get('payload_json'))) as {
+    embeds: Array<{ title: string, fields: Array<{ name: string, value: string }> }>
+  }
+  const title = payload.embeds[0]!.title
+  assert.equal([...title].length, 256)
+  assert.equal(title, `${'A'.repeat(254)}\u{1F600}\u2026`)
+  const versionField = payload.embeds[0]!.fields.find(f => f.name === 'Version')!
+  assert.equal([...versionField.value].length, 1024)
+})

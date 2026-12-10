@@ -113,6 +113,15 @@ export async function recordDomainSeen(domain: string): Promise<void> {
   `, [domain, now])
 }
 
+export async function recordDomainIfNew(domain: string): Promise<void> {
+  const now = Date.now()
+  await getDb().query(`
+    INSERT INTO domains (domain, first_seen_at, last_seen_at, seen_count)
+    VALUES ($1, $2, $2, 0)
+    ON CONFLICT (domain) DO NOTHING
+  `, [domain, now])
+}
+
 export async function getScan(domain: string): Promise<ScanRow | undefined> {
   return getDb().one<ScanRow>('SELECT * FROM scans WHERE domain = $1', [domain])
 }
@@ -201,8 +210,10 @@ export async function recordDetection(input: {
   httpStatus: number | null
   hostingPlatform: string | null
   hostingCdn: string | null
+  preserveMetadata?: boolean
 }): Promise<void> {
   const now = Date.now()
+  const preserve = input.preserveMetadata ?? input.outcome !== 'ok'
   await getDb().query(`
     INSERT INTO scans (domain, scanned_at, is_nuxt, nuxt_version, confidence, signals, final_url, title, og_image, redirected_to, error, outcome, block_signal, http_status, hosting_platform, hosting_cdn)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
@@ -212,16 +223,16 @@ export async function recordDetection(input: {
       nuxt_version = excluded.nuxt_version,
       confidence = excluded.confidence,
       signals = excluded.signals,
-      final_url = excluded.final_url,
-      title = excluded.title,
-      og_image = excluded.og_image,
-      redirected_to = excluded.redirected_to,
+      final_url = CASE WHEN $17 THEN scans.final_url ELSE excluded.final_url END,
+      title = CASE WHEN $17 THEN scans.title ELSE excluded.title END,
+      og_image = CASE WHEN $17 THEN scans.og_image ELSE excluded.og_image END,
+      redirected_to = CASE WHEN $17 THEN scans.redirected_to ELSE excluded.redirected_to END,
       error = excluded.error,
       outcome = excluded.outcome,
       block_signal = excluded.block_signal,
       http_status = excluded.http_status,
-      hosting_platform = excluded.hosting_platform,
-      hosting_cdn = excluded.hosting_cdn
+      hosting_platform = CASE WHEN $17 THEN scans.hosting_platform ELSE excluded.hosting_platform END,
+      hosting_cdn = CASE WHEN $17 THEN scans.hosting_cdn ELSE excluded.hosting_cdn END
   `, [
     input.domain,
     now,
@@ -239,6 +250,7 @@ export async function recordDetection(input: {
     input.httpStatus,
     input.hostingPlatform,
     input.hostingCdn,
+    preserve,
   ])
 }
 
@@ -259,6 +271,7 @@ export async function recordCapture(input: {
   nsfwClassifiedAt: number | null
   error: string | null
   vision?: VisionResult | null
+  replaceVision?: boolean
 }): Promise<void> {
   await getDb().query(`
     UPDATE scans SET
@@ -269,10 +282,10 @@ export async function recordCapture(input: {
       nsfw_score = $5,
       nsfw_categories = $6,
       nsfw_classified_at = $7,
-      alt_text = COALESCE($8, alt_text),
-      capture_quality = COALESCE($9, capture_quality),
-      site_category = COALESCE($10, site_category),
-      vision_model = COALESCE($11, vision_model),
+      alt_text = CASE WHEN $14 THEN $8 ELSE COALESCE($8, alt_text) END,
+      capture_quality = CASE WHEN $14 THEN $9 ELSE COALESCE($9, capture_quality) END,
+      site_category = CASE WHEN $14 THEN $10 ELSE COALESCE($10, site_category) END,
+      vision_model = CASE WHEN $14 THEN $11 ELSE COALESCE($11, vision_model) END,
       error = COALESCE($12, error)
     WHERE domain = $13
   `, [
@@ -289,6 +302,7 @@ export async function recordCapture(input: {
     input.vision?.model ?? null,
     input.error,
     input.domain,
+    input.replaceVision ?? false,
   ])
 }
 

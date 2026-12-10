@@ -1,6 +1,6 @@
 import { createInlinePublisher } from '@nuxt-fyi/daemon/pipeline'
 import { createVercelPublisher } from '@nuxt-fyi/daemon/queue'
-import { getScan, recordDomainSeen } from '@nuxt-fyi/daemon/store'
+import { getScan, recordDomainIfNew } from '@nuxt-fyi/daemon/store'
 import { decideSubmit, type SubmitDecision } from '@nuxt-fyi/daemon/submit'
 import { createError, defineEventHandler, getRequestIP, readBody } from 'nuxt/server'
 import type { SubmitResult } from '#shared/api'
@@ -75,7 +75,7 @@ export default defineEventHandler(async (event): Promise<SubmitResult> => {
   let decision: SubmitDecision
   try {
     await useDatabase()
-    decision = await decideSubmit(candidate, { publish, getScan, recordDomainSeen })
+    decision = await decideSubmit(candidate, { publish, getScan, recordDomainIfNew })
   }
   catch (err) {
     console.error('[submit] could not queue', err)

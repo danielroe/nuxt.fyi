@@ -1,4 +1,4 @@
-import { config } from '../config.ts'
+import { config, scanFreshnessMs } from '../config.ts'
 import { log } from '../log.ts'
 import { shouldSkipDomain } from '../domains.ts'
 import { mergeDetection } from '../detection-state.ts'
@@ -11,7 +11,7 @@ import {
   withTransaction,
 } from '../store.ts'
 import { handoff, publishHandoff, publishPendingHandoffs, stageHandoff, type Handoff } from './outbox.ts'
-import { flushPendingReplies } from './replies.ts'
+import { errorRetryTimestamp, flushPendingReplies } from './replies.ts'
 import type { Messages, PipelineDeps } from './types.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -27,7 +27,7 @@ interface DetectedState {
  * A reply-triggered detection stays reply-triggered across a redirect, so the destination
  * is held to the reply freshness window.
  */
-function nextHandoff(message: Messages['detect'], state: DetectedState, now: number): Handoff | null {
+function nextHandoff(message: Messages['detect'], state: DetectedState, now: number, redirectRetryOf?: number): Handoff | null {
   const via = message.via ?? []
   if (state.redirectedTo && state.redirectedTo !== message.domain) {
     if (shouldSkipDomain(state.redirectedTo) || via.includes(state.redirectedTo)) return null
@@ -35,7 +35,7 @@ function nextHandoff(message: Messages['detect'], state: DetectedState, now: num
       domain: state.redirectedTo,
       reason: message.reason === 'reply' ? 'reply' : 'redirect',
       via: [...via, message.domain],
-    }, now)
+    }, now, redirectRetryOf)
   }
   if (state.isNuxt && state.finalUrl) {
     return handoff('capture', {
@@ -66,15 +66,19 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
 
   const existing = await getScan(domain)
   if (existing && reason !== 'rescan') {
-    const freshness = reason === 'reply' ? config.replyFreshnessMs : config.rescanAfterMs
+    const baseFreshness = reason === 'reply' ? config.replyFreshnessMs : config.rescanAfterMs
+    const freshness = scanFreshnessMs(existing.outcome, baseFreshness)
     if (now - existing.scanned_at < freshness) {
       log.debug(`[detect] ${domain} recently scanned, skipping`)
+      const redirectRetryOf = existing.redirected_to && existing.redirected_to !== domain
+        ? await errorRetryTimestamp(existing.redirected_to)
+        : undefined
       const handoffAt = (at: number) => nextHandoff(message, {
         isNuxt: existing.is_nuxt === 1,
         finalUrl: existing.final_url,
         ogImage: existing.og_image,
         redirectedTo: existing.redirected_to,
-      }, at)
+      }, at, redirectRetryOf)
       const next = handoffAt(now)
       // Replies can be waiting on a reply-triggered detection or anywhere on a redirect
       // chain, so those follow a cached redirect and flush from a reply-fresh scan. A
@@ -88,7 +92,7 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
       // A redelivery can land after UTC midnight, so the previous day's key is checked too.
       const pending = next && [next.idempotencyKey, handoffAt(now - DAY_MS)!.idempotencyKey]
       if (pending && await publishPendingHandoffs(deps.publish, pending, clock()) > 0) return
-      if (repliesWait && now - existing.scanned_at < config.replyFreshnessMs) await flushPendingReplies(domain, via)
+      if (repliesWait && now - existing.scanned_at < scanFreshnessMs(existing.outcome, config.replyFreshnessMs)) await flushPendingReplies(domain, via)
       return
     }
   }
@@ -111,6 +115,7 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
     const merged = mergeDetection(existing, outcome, {
       allowDowngrade: previousCheck?.outcome === 'ok' && previousCheck.is_nuxt === 0,
     })
+    const preserveMetadata = outcome.outcome !== 'ok' || merged.heldDowngrade
     await recordDetection({
       domain: outcome.domain,
       isNuxt: merged.isNuxt,
@@ -127,13 +132,17 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
       httpStatus: outcome.httpStatus,
       hostingPlatform: outcome.hostingPlatform,
       hostingCdn: outcome.hostingCdn,
+      preserveMetadata,
     })
+    const redirectRetryOf = outcome.redirectedTo && outcome.redirectedTo !== outcome.domain
+      ? await errorRetryTimestamp(outcome.redirectedTo)
+      : undefined
     const next = nextHandoff(message, {
-      isNuxt: merged.isNuxt,
+      isNuxt: merged.isNuxt && !preserveMetadata,
       finalUrl: outcome.finalUrl,
       ogImage: outcome.ogImage,
       redirectedTo: outcome.redirectedTo,
-    }, now)
+    }, now, redirectRetryOf)
     if (next) await stageHandoff(next, now)
     return { merged, next }
   })

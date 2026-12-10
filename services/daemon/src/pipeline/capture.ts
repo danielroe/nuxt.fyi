@@ -27,6 +27,7 @@ export async function handleCapture(message: Messages['capture'], deps: Pipeline
       nsfwCategories: captured.nsfwCategories,
       nsfwClassifiedAt: captured.nsfwClassifiedAt,
       vision: captured.vision,
+      replaceVision: captured.screenshotKey !== null,
       error: captured.error,
     })
     const stored = await getScan(message.domain)

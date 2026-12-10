@@ -228,3 +228,28 @@ test('a failed flush keeps its batch for the next tick', async () => {
   )
   assert.equal(row!.seen_count, 1)
 })
+
+test('re-enqueues errored scans after the shorter error cooldown with retryOf and skips blocked scans', async () => {
+  const now = 1_800_000_000_000
+  const scannedAt = now - 2 * 60 * 60 * 1000
+  await db.query(`
+    INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals, outcome, error)
+    VALUES ($1, $2, 0, 0, '[]', 'error', 'timeout'),
+           ($3, $2, 0, 0, '[]', 'blocked', NULL)
+  `, ['errored.example', scannedAt, 'blocked.example'])
+
+  const enqueued: Array<[string, number | undefined]> = []
+  const batcher = new FirehoseBatcher({
+    db,
+    flushMs: 60_000,
+    rescanAfterMs: 30 * 24 * 60 * 60 * 1000,
+    enqueue: (domain, retryOf) => { enqueued.push([domain, retryOf]) },
+    now: () => now,
+  })
+  batcher.record('errored.example')
+  batcher.record('blocked.example')
+  await batcher.flush()
+  batcher.stop()
+
+  assert.deepEqual(enqueued, [['errored.example', scannedAt]])
+})

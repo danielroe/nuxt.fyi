@@ -1,3 +1,4 @@
+import { config, scanFreshnessMs } from './config.ts'
 import { log } from './log.ts'
 import type { Db } from './db/client.ts'
 import { setMeta } from './db/meta.ts'
@@ -8,8 +9,10 @@ export interface FirehoseBatcherOptions {
   flushMs: number
   /** A stored scan older than this is due another one. */
   rescanAfterMs: number
+  /** Shorter cooldown used when the previous scan ended with `outcome: 'error'`. */
+  errorRescanAfterMs?: number
   /** Hand a domain that is due a scan to the publisher. */
-  enqueue: (domain: string) => boolean | void | Promise<void>
+  enqueue: (domain: string, retryOf?: number) => boolean | void | Promise<void>
   now?: () => number
 }
 
@@ -25,7 +28,8 @@ export class FirehoseBatcher {
   readonly #db: Db
   readonly #flushMs: number
   readonly #rescanAfterMs: number
-  readonly #enqueue: (domain: string) => boolean | void | Promise<void>
+  readonly #errorRescanAfterMs: number
+  readonly #enqueue: (domain: string, retryOf?: number) => boolean | void | Promise<void>
   readonly #now: () => number
   readonly #timer: ReturnType<typeof setInterval>
   #counts = new Map<string, number>()
@@ -36,6 +40,7 @@ export class FirehoseBatcher {
     this.#db = opts.db
     this.#flushMs = opts.flushMs
     this.#rescanAfterMs = opts.rescanAfterMs
+    this.#errorRescanAfterMs = opts.errorRescanAfterMs ?? config.errorRescanAfterMs
     this.#enqueue = opts.enqueue
     this.#now = opts.now ?? Date.now
     this.#timer = setInterval(() => void this.flush(), this.#flushMs)
@@ -99,15 +104,18 @@ export class FirehoseBatcher {
         domains.map(domain => batch.get(domain)!),
       ])
 
-      const scans = await this.#db.query<{ domain: string, scanned_at: number }>(
-        'SELECT domain, scanned_at FROM scans WHERE domain = ANY($1)',
+      const scans = await this.#db.query<{ domain: string, scanned_at: number, outcome: string | null }>(
+        'SELECT domain, scanned_at, outcome FROM scans WHERE domain = ANY($1)',
         [domains],
       )
-      const scannedAt = new Map(scans.map(row => [row.domain, row.scanned_at]))
+      const scanned = new Map(scans.map(row => [row.domain, row]))
       for (const domain of domains) {
-        const last = scannedAt.get(domain)
-        if (last !== undefined && now - last < this.#rescanAfterMs) continue
-        await this.#enqueue(domain)
+        const last = scanned.get(domain)
+        if (last) {
+          const freshness = scanFreshnessMs(last.outcome, this.#rescanAfterMs, this.#errorRescanAfterMs)
+          if (now - last.scanned_at < freshness) continue
+        }
+        await this.#enqueue(domain, last?.outcome === 'error' ? last.scanned_at : undefined)
       }
 
       if (cursor !== null) {

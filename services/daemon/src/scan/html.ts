@@ -3,6 +3,7 @@ import { detectBlock, type BlockSignal } from './block.ts'
 import { detectHosting, type HostingResult } from './hosting.ts'
 import { documentHeaders, type ProfileName } from './fetch-profile.ts'
 import { decodeEntities } from './entities.ts'
+import { extractTitle, iterTags } from './tags.ts'
 
 export interface HtmlScanResult {
   detection: DetectionResult
@@ -29,16 +30,11 @@ export interface HtmlScanResult {
  * the key attribute. Returns null when no match.
  */
 export function extractMeta(html: string, key: string): string | null {
-  const k = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const content = `content\\s*=\\s*(?:"([^"]*)"|'([^']*)')`
-  const patterns = [
-    new RegExp(`<meta[^>]+(?:property|name)\\s*=\\s*["']${k}["'][^>]*\\s${content}`, 'i'),
-    new RegExp(`<meta[^>]+${content}[^>]*\\s(?:property|name)\\s*=\\s*["']${k}["']`, 'i'),
-  ]
-  for (const re of patterns) {
-    const match = html.match(re)
-    const m = (match?.[1] ?? match?.[2])?.trim()
-    if (m) return m
+  const lowerKey = key.toLowerCase()
+  for (const { attrs } of iterTags(html, 'meta')) {
+    if (attrs.get('property')?.toLowerCase() !== lowerKey && attrs.get('name')?.toLowerCase() !== lowerKey) continue
+    const value = attrs.get('content')?.trim()
+    if (value) return value
   }
   return null
 }
@@ -121,7 +117,7 @@ export async function scanHtml(url: string): Promise<HtmlScanResult> {
   // og:title is the site's own framing; fall back to <title>. og:description likewise
   // falls back to <meta name="description">. We prefer og:* because those values are
   // explicitly chosen for social embeds.
-  const titleTag = html.match(/<title[^>]*>([^<]{0,300})<\/title>/i)?.[1]?.trim() ?? null
+  const titleTag = extractTitle(html)
   const titleRaw = firstMeta(html, ['og:title', 'twitter:title']) ?? titleTag
   const title = titleRaw ? decodeEntities(titleRaw) : null
   const descriptionRaw = firstMeta(html, ['og:description', 'twitter:description', 'description'])

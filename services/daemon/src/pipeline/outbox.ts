@@ -15,8 +15,8 @@ import type { Messages, Publisher, Topic } from './types.ts'
 /** A message one handler passes to the next, with its deduplication key. */
 export type Handoff = { [T in Topic]: { topic: T, message: Messages[T], idempotencyKey: string } }[Topic]
 
-export function handoff<T extends Topic>(topic: T, message: Messages[T], now: number): Extract<Handoff, { topic: T }> {
-  return { topic, message, idempotencyKey: idempotencyKey(topic, message, now) } as Extract<Handoff, { topic: T }>
+export function handoff<T extends Topic>(topic: T, message: Messages[T], now: number, retryOf?: number): Extract<Handoff, { topic: T }> {
+  return { topic, message, idempotencyKey: idempotencyKey(topic, message, now, retryOf) } as Extract<Handoff, { topic: T }>
 }
 
 /**

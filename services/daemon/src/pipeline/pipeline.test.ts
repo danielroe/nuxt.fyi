@@ -18,6 +18,8 @@ const { FirehoseBatcher } = await import('../firehose-batcher.ts')
 const { publishFirehoseDetect, publishReplyTrigger } = await import('./firehose.ts')
 const { flushPendingReplies, tryImmediateReply } = await import('./replies.ts')
 const { sweepOutbox, OUTBOX_BATCH_SIZE, OUTBOX_MIN_AGE_MS, OUTBOX_RETENTION_MS } = await import('./outbox.ts')
+const { config } = await import('../config.ts')
+const { persistOutcome } = await import('./persist.ts')
 type OutboxRow = import('../store.ts').OutboxRow
 type Db = import('../db/client.ts').Db
 type Publisher = import('./index.ts').Publisher
@@ -60,7 +62,7 @@ let blueskyRecords: Array<{ text: string, embed?: { external?: { uri: string } }
 const failing = { discord: false, bluesky: false }
 let onDiscord: (() => void) | null = null
 let scannerGate: (() => Promise<void>) | null = null
-let pages: Record<string, { html: string, url?: string }> = {}
+let pages: Record<string, { html: string, url?: string, status?: number, headers?: Record<string, string> }> = {}
 
 function withUrl(response: Response, url: string): Response {
   Object.defineProperty(response, 'url', { value: url })
@@ -119,7 +121,10 @@ beforeEach(async () => {
     }
     const page = pages[url]
     if (page) {
-      return withUrl(new Response(page.html, { status: 200, headers: { 'content-type': 'text/html' } }), page.url ?? url)
+      return withUrl(new Response(page.html, {
+        status: page.status ?? 200,
+        headers: { 'content-type': 'text/html', ...page.headers },
+      }), page.url ?? url)
     }
     return new Response('not found', { status: 404 })
   }) as typeof fetch
@@ -1166,4 +1171,422 @@ test('a reply for a domain that redirects to an unreachable destination says so'
   assert.ok((await store.getScan('via-err-dest.example'))?.error)
   assert.equal(blueskyRecords[0]!.text, `via-err-source.example redirects to via-err-dest.example, which I couldn't reach to check.`)
   assert.equal(await store.hasReplied(message.postUri, 'via-err-source.example'), true)
+})
+
+test('persistOutcome preserves a confirmed Nuxt hit and its images on transient fetch error', async () => {
+  await store.recordDetection({
+    domain: 'backfill-keep.example',
+    isNuxt: true,
+    nuxtVersion: '3.15.0',
+    confidence: 10,
+    signals: '[{"name":"div#__nuxt","weight":5}]',
+    finalUrl: 'https://backfill-keep.example/',
+    title: 'Backfill Keep',
+    ogImage: 'https://backfill-keep.example/og.png',
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: 'vercel',
+    hostingCdn: null,
+  })
+  await store.recordCapture({
+    domain: 'backfill-keep.example',
+    ogImage: 'https://backfill-keep.example/og.png',
+    screenshotKey: '/shots/backfill-keep.jpg',
+    ogImageKey: null,
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1000,
+    error: null,
+    vision: { model: 'gemini', safety: 'safe', capture: 'ok', category: 'saas', altText: 'Landing' },
+  })
+
+  await persistOutcome({
+    domain: 'backfill-keep.example',
+    detection: { isNuxt: false, confidence: 0, nuxtVersion: null, signals: [] },
+    finalUrl: null,
+    title: null,
+    description: null,
+    ogImage: null,
+    screenshotKey: null,
+    ogImageKey: null,
+    nsfwLabel: null,
+    nsfwScore: null,
+    nsfwCategories: null,
+    nsfwClassifiedAt: null,
+    captureQuality: null,
+    vision: null,
+    redirectedTo: null,
+    error: 'timeout',
+    outcome: 'error',
+    blockSignal: null,
+    httpStatus: null,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+
+  const row = await store.getScan('backfill-keep.example')
+  assert.equal(row?.is_nuxt, 1)
+  assert.equal(row?.nuxt_version, '3.15.0')
+  assert.equal(row?.title, 'Backfill Keep')
+  assert.equal(row?.screenshot_key, '/shots/backfill-keep.jpg')
+  assert.equal(row?.nsfw_label, 'safe')
+})
+
+test('handleDetect retries an errored scan after errorRescanAfterMs instead of waiting 30 days', async () => {
+  const now = 1_800_000_000_000
+  await db.query(`
+    INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals, outcome, error)
+    VALUES ($1, $2, 0, 0, '[]', 'error', 'timeout')
+  `, ['retry-err.example', now - config.errorRescanAfterMs - 1_000])
+  pages['https://retry-err.example/'] = { html: NUXT_HTML }
+  const { publisher, sent } = recordingPublisher()
+
+  await handleDetect({ domain: 'retry-err.example', reason: 'submit' }, { publish: publisher, now: () => now })
+
+  assert.equal((await store.getScan('retry-err.example'))?.is_nuxt, 1)
+  assert.equal(sent[0]?.topic, 'capture')
+})
+
+test('persistOutcome preserves metadata and images on held downgrade', async () => {
+  await store.recordDetection({
+    domain: 'backfill-hold.example',
+    isNuxt: true,
+    nuxtVersion: '3.15.0',
+    confidence: 10,
+    signals: '[{"name":"div#__nuxt","weight":5}]',
+    finalUrl: 'https://backfill-hold.example/',
+    title: 'Original Nuxt Title',
+    ogImage: 'https://backfill-hold.example/og.png',
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: 'vercel',
+    hostingCdn: null,
+  })
+  await store.recordCapture({
+    domain: 'backfill-hold.example',
+    ogImage: 'https://backfill-hold.example/og.png',
+    screenshotKey: '/shots/backfill-hold.jpg',
+    ogImageKey: '/og/backfill-hold.png',
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1000,
+    error: null,
+    vision: { model: 'gemini', safety: 'safe', capture: 'ok', category: 'saas', altText: 'Landing' },
+  })
+
+  await persistOutcome({
+    domain: 'backfill-hold.example',
+    detection: { isNuxt: false, confidence: 0, nuxtVersion: null, signals: [] },
+    finalUrl: 'https://backfill-hold.example/maintenance',
+    title: 'Maintenance',
+    description: null,
+    ogImage: null,
+    screenshotKey: null,
+    ogImageKey: null,
+    nsfwLabel: null,
+    nsfwScore: null,
+    nsfwCategories: null,
+    nsfwClassifiedAt: null,
+    captureQuality: null,
+    vision: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+
+  const row = await store.getScan('backfill-hold.example')
+  assert.equal(row?.is_nuxt, 1)
+  assert.equal(row?.title, 'Original Nuxt Title')
+  assert.equal(row?.og_image, 'https://backfill-hold.example/og.png')
+  assert.equal(row?.screenshot_key, '/shots/backfill-hold.jpg')
+  assert.equal(row?.og_image_key, '/og/backfill-hold.png')
+})
+
+test('handleDetect skips capture handoff when a rescan of a Nuxt hit is blocked', async () => {
+  await store.recordDetection({
+    domain: 'walled-hit.example',
+    isNuxt: true,
+    nuxtVersion: '4.3.0',
+    confidence: 10,
+    signals: '[{"name":"div#__nuxt","weight":5}]',
+    finalUrl: 'https://walled-hit.example/',
+    title: 'Real Site',
+    ogImage: 'https://walled-hit.example/og.png',
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: 'vercel',
+    hostingCdn: null,
+  })
+  await store.recordCapture({
+    domain: 'walled-hit.example',
+    ogImage: 'https://walled-hit.example/og.png',
+    screenshotKey: '/shots/walled-hit.jpg',
+    ogImageKey: '/og/walled-hit.png',
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1000,
+    error: null,
+  })
+
+  pages['https://walled-hit.example/'] = {
+    html: '<title>Just a moment...</title>',
+    status: 403,
+    headers: { 'cf-mitigated': 'challenge' },
+  }
+  const { publisher, sent } = recordingPublisher()
+
+  await handleDetect({ domain: 'walled-hit.example', reason: 'rescan' }, { publish: publisher })
+
+  assert.deepEqual(sent, [])
+  const row = await store.getScan('walled-hit.example')
+  assert.equal(row?.is_nuxt, 1)
+  assert.equal(row?.title, 'Real Site')
+  assert.equal(row?.og_image, 'https://walled-hit.example/og.png')
+  assert.equal(row?.screenshot_key, '/shots/walled-hit.jpg')
+  assert.equal(row?.og_image_key, '/og/walled-hit.png')
+})
+
+test('publishFirehoseDetect emits a distinct bounded retry key after an errored scan', async () => {
+  const now = Date.UTC(2026, 11, 4, 12, 0, 0)
+  const { publisher, sent } = recordingPublisher()
+  await publishFirehoseDetect(publisher, 'flaky-firehose.example', now)
+  await publishFirehoseDetect(publisher, 'flaky-firehose.example', now + 2 * 60 * 60 * 1000, now)
+  assert.notEqual(sent[0]!.options!.idempotencyKey, sent[1]!.options!.idempotencyKey)
+
+  const longDomain = `${'a'.repeat(55)}.${'b'.repeat(55)}.${'c'.repeat(55)}.${'d'.repeat(55)}.com`
+  const key = idempotencyKey('detect', { domain: longDomain, reason: 'firehose' }, now, now)
+  assert.ok(key.length <= 256)
+  assert.ok(key.startsWith('detect:'))
+})
+
+test('persistOutcome does not apply new NSFW or vision metadata onto an older screenshot when upload fails', async () => {
+  await store.recordDetection({
+    domain: 'upload-fail.example',
+    isNuxt: true,
+    nuxtVersion: '4.3.0',
+    confidence: 10,
+    signals: '[{"name":"div#__nuxt","weight":5}]',
+    finalUrl: 'https://upload-fail.example/',
+    title: 'Site',
+    ogImage: 'https://upload-fail.example/og.png',
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+  await store.recordCapture({
+    domain: 'upload-fail.example',
+    ogImage: 'https://upload-fail.example/og.png',
+    screenshotKey: '/shots/old.jpg',
+    ogImageKey: null,
+    nsfwLabel: 'nsfw',
+    nsfwScore: 0.99,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1000,
+    error: null,
+    vision: { model: 'gemini', safety: 'nsfw', capture: 'ok', category: 'other', altText: 'Old alt' },
+  })
+
+  await persistOutcome({
+    domain: 'upload-fail.example',
+    detection: { isNuxt: true, confidence: 10, nuxtVersion: '4.3.0', signals: [{ name: 'div#__nuxt', weight: 5 }] },
+    finalUrl: 'https://upload-fail.example/',
+    title: 'Site',
+    description: null,
+    ogImage: null,
+    screenshotKey: null,
+    ogImageKey: '/og/new.png',
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 2000,
+    captureQuality: 'ok',
+    vision: { model: 'gemini', safety: 'safe', capture: 'ok', category: 'saas', altText: 'New alt' },
+    redirectedTo: null,
+    error: 'imagekit upload failed',
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+
+  const row = await store.getScan('upload-fail.example')
+  assert.equal(row?.screenshot_key, '/shots/old.jpg')
+  assert.equal(row?.og_image_key, '/og/new.png')
+  assert.equal(row?.og_image, 'https://upload-fail.example/og.png')
+  assert.equal(row?.nsfw_label, 'nsfw')
+  assert.equal(row?.alt_text, 'Old alt')
+})
+
+test('handleReply re-queues an errored scan after errorRescanAfterMs with a retry key instead of replying from cache', async () => {
+  const now = Date.UTC(2026, 11, 4, 14, 0, 0)
+  const failedAt = now - config.errorRescanAfterMs - 1_000
+  await db.query(`
+    INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals, outcome, error)
+    VALUES ($1, $2, 0, 0, '[]', 'error', 'timeout')
+  `, ['reply-err.example', failedAt])
+
+  const { publisher, sent } = recordingPublisher()
+  await handleReply(replyMessage('reply-err.example', 'err-retry'), { publish: publisher, now: () => now })
+
+  assert.equal(net.blueskyPosts, 0)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0]!.topic, 'detect')
+  assert.ok(sent[0]!.options!.idempotencyKey!.endsWith(`:${failedAt}`))
+})
+
+test('persistOutcome clears stale vision fields when a replacement screenshot arrives without vision', async () => {
+  await store.recordDetection({
+    domain: 'replace-shot.example',
+    isNuxt: true,
+    nuxtVersion: '4.3.0',
+    confidence: 10,
+    signals: '[{"name":"div#__nuxt","weight":5}]',
+    finalUrl: 'https://replace-shot.example/',
+    title: 'Site',
+    ogImage: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+  await store.recordCapture({
+    domain: 'replace-shot.example',
+    ogImage: null,
+    screenshotKey: '/shots/old.jpg',
+    ogImageKey: null,
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1000,
+    error: null,
+    vision: { model: 'gemini', safety: 'safe', capture: 'cookie-wall', category: 'other', altText: 'Cookie banner' },
+  })
+
+  await persistOutcome({
+    domain: 'replace-shot.example',
+    detection: { isNuxt: true, confidence: 10, nuxtVersion: '4.3.0', signals: [{ name: 'div#__nuxt', weight: 5 }] },
+    finalUrl: 'https://replace-shot.example/',
+    title: 'Site',
+    description: null,
+    ogImage: null,
+    screenshotKey: '/shots/new.jpg',
+    ogImageKey: null,
+    nsfwLabel: null,
+    nsfwScore: null,
+    nsfwCategories: null,
+    nsfwClassifiedAt: null,
+    captureQuality: null,
+    vision: null,
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+
+  const row = await store.getScan('replace-shot.example')
+  assert.equal(row?.screenshot_key, '/shots/new.jpg')
+  assert.equal(row?.capture_quality, null)
+  assert.equal(row?.alt_text, null)
+  assert.equal(row?.site_category, null)
+  assert.equal(row?.vision_model, null)
+})
+
+test('handleReply and handleDetect emit fresh retry keys when a redirect destination errored', async () => {
+  const now = Date.UTC(2026, 11, 4, 15, 0, 0)
+  const failedAt = now - config.errorRescanAfterMs - 1_000
+  await seedRedirect('redir-src-err.example', 'redir-dst-err.example', now - 10_000)
+  await db.query(`
+    INSERT INTO scans (domain, scanned_at, is_nuxt, confidence, signals, outcome, error)
+    VALUES ($1, $2, 0, 0, '[]', 'error', 'timeout')
+  `, ['redir-dst-err.example', failedAt])
+
+  const { publisher, sent } = recordingPublisher()
+  await handleReply(replyMessage('redir-src-err.example', 'redir-err'), { publish: publisher, now: () => now })
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0]!.options!.idempotencyKey!.endsWith(`:${failedAt}`))
+
+  await handleDetect(sent[0]!.message as Messages['detect'], { publish: publisher, now: () => now })
+  assert.equal(sent.length, 2)
+  assert.equal((sent[1]!.message as Messages['detect']).domain, 'redir-dst-err.example')
+  assert.ok(sent[1]!.options!.idempotencyKey!.endsWith(`:${failedAt}`))
+})
+
+test('handleCapture clears stale vision fields when a replacement screenshot arrives without vision', async () => {
+  await seedScan('capture-replace.example', { scannedAt: Date.now() })
+  await store.recordCapture({
+    domain: 'capture-replace.example',
+    ogImage: null,
+    screenshotKey: '/shots/old.jpg',
+    ogImageKey: null,
+    nsfwLabel: 'safe',
+    nsfwScore: 0.01,
+    nsfwCategories: '{}',
+    nsfwClassifiedAt: 1000,
+    error: null,
+    vision: { model: 'gemini', safety: 'safe', capture: 'cookie-wall', category: 'other', altText: 'Cookie banner' },
+  })
+
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url === 'https://scanner.test/capture') {
+      return Response.json({
+        imageKey: '/shots/new.jpg',
+        imageUrl: 'https://ik.test/shots/new.jpg',
+        width: 1280,
+        height: 800,
+        bytes: 1000,
+        capturedAt: Date.now(),
+        nsfw: null,
+        vision: null,
+        error: null,
+      })
+    }
+    return prevFetch(input, init)
+  }) as typeof fetch
+
+  try {
+    const { publisher } = recordingPublisher()
+    await handleCapture(
+      { domain: 'capture-replace.example', finalUrl: 'https://capture-replace.example/', candidateOgImage: null },
+      { publish: publisher },
+    )
+  }
+  finally {
+    globalThis.fetch = prevFetch
+  }
+
+  const row = await store.getScan('capture-replace.example')
+  assert.equal(row?.screenshot_key, '/shots/new.jpg')
+  assert.equal(row?.capture_quality, null)
+  assert.equal(row?.alt_text, null)
+  assert.equal(row?.site_category, null)
+  assert.equal(row?.vision_model, null)
 })

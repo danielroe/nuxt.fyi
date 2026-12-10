@@ -1,4 +1,4 @@
-import { config } from '../config.ts'
+import { config, scanFreshnessMs } from '../config.ts'
 import { log } from '../log.ts'
 import { shouldSkipDomain } from '../domains.ts'
 import { replyWithScan, targetFromRow, type ReplyTarget } from '../notify/bluesky-reply.ts'
@@ -44,10 +44,24 @@ async function freshDestination(domain: string, now: number): Promise<{ domain: 
   let current = domain
   for (;;) {
     const scan = await getScan(current)
-    if (!scan || now - scan.scanned_at > config.replyFreshnessMs) return null
+    if (!scan || now - scan.scanned_at > scanFreshnessMs(scan.outcome, config.replyFreshnessMs)) return null
     seen.add(current)
     const next = scan.redirected_to
     if (!next || seen.has(next) || shouldSkipDomain(next)) return { domain: current, scan }
+    current = next
+  }
+}
+
+export async function errorRetryTimestamp(domain: string): Promise<number | undefined> {
+  const seen = new Set<string>()
+  let current = domain
+  for (;;) {
+    const scan = await getScan(current)
+    if (!scan) return undefined
+    if (scan.outcome === 'error') return scan.scanned_at
+    seen.add(current)
+    const next = scan.redirected_to
+    if (!next || seen.has(next) || shouldSkipDomain(next)) return undefined
     current = next
   }
 }

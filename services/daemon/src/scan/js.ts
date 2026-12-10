@@ -1,6 +1,7 @@
 import type { DetectionSignal } from './detect.ts'
 
 import { subresourceHeaders, type ProfileName } from './fetch-profile.ts'
+import { iterTags } from './tags.ts'
 
 const FETCH_TIMEOUT_MS = 10_000
 const MAX_BYTES_PER_CHUNK = 1.5 * 1024 * 1024
@@ -9,9 +10,6 @@ const MAX_CHUNKS = 3
  *  cap costs nothing on the common case and rescues the sites whose version lives in a
  *  later chunk (or whose first chunk fetch timed out). */
 const MAX_VERSION_CHUNKS = 8
-
-const SCRIPT_SRC_RE = /<script[^>]+src=["']([^"']+)["']/gi
-const MODULEPRELOAD_RE = /<link[^>]+rel=["']modulepreload["'][^>]+href=["']([^"']+)["']/gi
 
 const ENTRY_HINTS = [
   { re: /\/_nuxt\/entry/i, score: 100 },
@@ -83,8 +81,15 @@ export function pickEntryChunks(html: string, pageUrl: string, limit = MAX_CHUNK
     }
   }
 
-  for (const m of html.matchAll(SCRIPT_SRC_RE)) visit(m[1]!)
-  for (const m of html.matchAll(MODULEPRELOAD_RE)) visit(m[1]!)
+  for (const { attrs } of iterTags(html, 'script')) {
+    const src = attrs.get('src')
+    if (src) visit(src)
+  }
+  for (const { attrs } of iterTags(html, 'link')) {
+    if (attrs.get('rel')?.toLowerCase() !== 'modulepreload') continue
+    const href = attrs.get('href')
+    if (href) visit(href)
+  }
 
   return [...candidates.values()]
     .sort((a, b) => b.score - a.score)

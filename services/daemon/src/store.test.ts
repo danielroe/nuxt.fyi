@@ -420,3 +420,61 @@ test('a rescan that could not classify leaves the existing classification alone'
   })
   assert.equal((await store.getScan('rescan.example'))?.nsfw_score, 0.66)
 })
+
+test('recordDetection keeps prior metadata on transient error or blocked rescans', async () => {
+  await store.recordDetection({
+    domain: 'keep-meta.example',
+    isNuxt: true,
+    nuxtVersion: '3.15.0',
+    confidence: 10,
+    signals: '[]',
+    finalUrl: 'https://keep-meta.example/',
+    title: 'Real Site Title',
+    ogImage: 'https://keep-meta.example/og.png',
+    redirectedTo: null,
+    error: null,
+    outcome: 'ok',
+    blockSignal: null,
+    httpStatus: 200,
+    hostingPlatform: 'vercel',
+    hostingCdn: 'cloudflare',
+  })
+
+  await store.recordDetection({
+    domain: 'keep-meta.example',
+    isNuxt: true,
+    nuxtVersion: '3.15.0',
+    confidence: 10,
+    signals: '[]',
+    finalUrl: null,
+    title: 'Just a moment...',
+    ogImage: null,
+    redirectedTo: null,
+    error: 'timeout',
+    outcome: 'blocked',
+    blockSignal: 'cloudflare-challenge',
+    httpStatus: 403,
+    hostingPlatform: null,
+    hostingCdn: null,
+  })
+
+  const row = await store.getScan('keep-meta.example')
+  assert.equal(row?.final_url, 'https://keep-meta.example/')
+  assert.equal(row?.title, 'Real Site Title')
+  assert.equal(row?.og_image, 'https://keep-meta.example/og.png')
+  assert.equal(row?.hosting_platform, 'vercel')
+  assert.equal(row?.hosting_cdn, 'cloudflare')
+  assert.equal(row?.outcome, 'blocked')
+})
+
+test('recordDomainIfNew inserts once with zero mentions and never inflates seen_count', async () => {
+  await store.recordDomainIfNew('submitted.example')
+  await store.recordDomainIfNew('submitted.example')
+  const fresh = await db.one<{ seen_count: number }>('SELECT seen_count FROM domains WHERE domain = $1', ['submitted.example'])
+  assert.equal(fresh?.seen_count, 0)
+
+  await store.recordDomainSeen('shared.example')
+  await store.recordDomainIfNew('shared.example')
+  const existing = await db.one<{ seen_count: number }>('SELECT seen_count FROM domains WHERE domain = $1', ['shared.example'])
+  assert.equal(existing?.seen_count, 1)
+})

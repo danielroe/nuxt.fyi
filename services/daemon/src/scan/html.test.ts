@@ -108,3 +108,24 @@ test('reads meta content written before the property attribute', async () => {
   const result = await scanHtml('https://example.com/')
   assert.equal(result.description, 'Children\'s football club')
 })
+
+test('extracts meta and title across malformed prefixes, Turkish case-folding, quoted angle brackets, and unquoted URLs', async () => {
+  const html = [
+    '<title '.repeat(5_000),
+    '<meta '.repeat(5_000),
+    '<title>İİİ İstanbul</title >',
+    '<meta property="og:title" content="1 < 2 > 0">',
+    `<meta ${'property="og:image" '.repeat(4_000)} content=https://example.com/cover/>`,
+  ].join('')
+  stubFetch(() => {
+    const res = new Response(html, { status: 200 })
+    Object.defineProperty(res, 'url', { value: 'https://example.com/' })
+    return res
+  })
+  const result = await scanHtml('https://example.com/')
+  assert.equal(result.title, '1 < 2 > 0')
+  assert.equal(result.ogImage, 'https://example.com/cover/')
+
+  stubFetch(() => new Response('<title>İİİ İstanbul</title >', { status: 200 }))
+  assert.equal((await scanHtml('https://example.com/')).title, 'İİİ İstanbul')
+})

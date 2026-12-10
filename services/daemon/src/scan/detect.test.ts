@@ -80,3 +80,15 @@ test('data-n-head plus a Nuxt 2 root crosses threshold', () => {
   const r = detectFromHtml(html, empty)
   assert.equal(r.isNuxt, true)
 })
+
+test('detectFromHtml handles repeated unclosed div tags, Turkish case-folding, and unquoted ids', () => {
+  const unclosed = `${'<div '.repeat(25_000)}>`
+  assert.equal(detectFromHtml(unclosed, empty).isNuxt, false)
+
+  const turkish = `<title>İİİ İstanbul</title><meta name="generator" content="Nuxt 3.15.0">`
+  const tr = detectFromHtml(turkish, empty)
+  assert.equal(tr.isNuxt, true)
+  assert.equal(tr.nuxtVersion, '3.15.0')
+
+  assert.equal(detectFromHtml(`<div id=__nuxt></div>`, empty).isNuxt, true)
+})

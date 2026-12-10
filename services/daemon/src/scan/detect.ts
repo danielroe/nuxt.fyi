@@ -1,3 +1,5 @@
+import { iterTags } from './tags.ts'
+
 export interface DetectionSignal {
   name: string
   weight: number
@@ -23,22 +25,33 @@ export function detectFromHtml(html: string, headers: Headers): DetectionResult 
   const signals: DetectionSignal[] = []
   let nuxtVersion: string | null = null
 
-  if (/<div[^>]+id=["']__nuxt["']/i.test(html)) {
-    signals.push({ name: 'div#__nuxt', weight: 5 })
+  let hasNuxtDiv = false
+  let hasNuxtLoading = false
+  for (const { attrs } of iterTags(html, 'div')) {
+    const id = attrs.get('id')?.toLowerCase()
+    if (id === '__nuxt') hasNuxtDiv = true
+    else if (id === '__nuxt-loading') hasNuxtLoading = true
+    if (hasNuxtDiv && hasNuxtLoading) break
   }
-  if (/<div[^>]+id=["']__nuxt-loading["']/i.test(html)) {
-    signals.push({ name: 'div#__nuxt-loading', weight: 3 })
+  if (hasNuxtDiv) signals.push({ name: 'div#__nuxt', weight: 5 })
+  if (hasNuxtLoading) signals.push({ name: 'div#__nuxt-loading', weight: 3 })
+
+  for (const { attrs } of iterTags(html, 'meta')) {
+    if (attrs.get('name')?.toLowerCase() !== 'generator') continue
+    const content = attrs.get('content')
+    if (content && /nuxt/i.test(content)) {
+      signals.push({ name: 'meta[generator]', weight: 5, detail: content })
+      const vMatch = content.match(/nuxt[^\d]*(\d+(?:\.\d+){0,2})/i)
+      if (vMatch && plausibleMajor(vMatch[1]!)) nuxtVersion = vMatch[1]!
+      break
+    }
   }
 
-  const genMatch = html.match(/<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)["']/i)
-  if (genMatch && /nuxt/i.test(genMatch[1]!)) {
-    signals.push({ name: 'meta[generator]', weight: 5, detail: genMatch[1] })
-    const vMatch = genMatch[1]!.match(/nuxt[^\d]*(\d+(?:\.\d+){0,2})/i)
-    if (vMatch && plausibleMajor(vMatch[1]!)) nuxtVersion = vMatch[1]!
-  }
-
-  if (/<script[^>]+id=["']__NUXT_DATA__["']/i.test(html)) {
-    signals.push({ name: 'script#__NUXT_DATA__', weight: 5 })
+  for (const { attrs } of iterTags(html, 'script')) {
+    if (attrs.get('id')?.toLowerCase() === '__nuxt_data__') {
+      signals.push({ name: 'script#__NUXT_DATA__', weight: 5 })
+      break
+    }
   }
   if (/window\.__NUXT__\s*=/.test(html)) {
     signals.push({ name: 'window.__NUXT__', weight: 5 })

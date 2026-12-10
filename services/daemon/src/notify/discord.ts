@@ -4,6 +4,15 @@ import { choosePostImage, postImageUrl } from './image.ts'
 import type { ScanOutcome } from '../scan/index.ts'
 
 const IMAGE_FETCH_TIMEOUT_MS = 10_000
+const EMBED_TITLE_MAX = 256
+const EMBED_DESC_MAX = 4096
+const EMBED_FIELD_MAX = 1024
+
+function truncate(s: string, max: number): string {
+  const chars = [...s]
+  if (chars.length <= max) return s
+  return `${chars.slice(0, max - 1).join('').trimEnd()}\u2026`
+}
 
 /**
  * Fetches the image a post will carry so it can be attached directly to the Discord
@@ -55,14 +64,14 @@ export async function notifyDiscord(outcome: ScanOutcome): Promise<boolean> {
   }
 
   const embed: DiscordEmbed = {
-    title: title || domain,
+    title: truncate(title || domain, EMBED_TITLE_MAX),
     url: finalUrl || `https://${domain}`,
-    description: `Nuxt${versionLabel} detected on \`${domain}\`${isNsfw ? ' — image hidden as spoiler (NSFW)' : ''}`,
+    description: truncate(`Nuxt${versionLabel} detected on \`${domain}\`${isNsfw ? ' — image hidden as spoiler (NSFW)' : ''}`, EMBED_DESC_MAX),
     color: 0x00dc82,
     fields: [
       { name: 'Confidence', value: String(detection.confidence), inline: true },
-      { name: 'Version', value: detection.nuxtVersion || 'unknown', inline: true },
-      { name: 'Signals', value: signalList },
+      { name: 'Version', value: truncate(detection.nuxtVersion || 'unknown', EMBED_FIELD_MAX), inline: true },
+      { name: 'Signals', value: truncate(signalList, EMBED_FIELD_MAX) },
     ],
     timestamp: new Date().toISOString(),
   }

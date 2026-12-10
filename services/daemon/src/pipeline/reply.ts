@@ -2,7 +2,7 @@ import { log } from '../log.ts'
 import { shouldSkipDomain } from '../domains.ts'
 import { hasReplied, recordReplyRequest } from '../store.ts'
 import { idempotencyKey } from './keys.ts'
-import { tryImmediateReply } from './replies.ts'
+import { errorRetryTimestamp, tryImmediateReply } from './replies.ts'
 import type { Messages, PipelineDeps } from './types.ts'
 
 /**
@@ -37,6 +37,7 @@ export async function handleReply(message: Messages['reply'], deps: PipelineDeps
   })
   if (shouldSkipDomain(domain)) return
 
+  const retryOf = await errorRetryTimestamp(domain)
   const detect: Messages['detect'] = { domain, reason: 'reply' }
-  await deps.publish.send('detect', detect, { idempotencyKey: idempotencyKey('detect', detect, now) })
+  await deps.publish.send('detect', detect, { idempotencyKey: idempotencyKey('detect', detect, now, retryOf) })
 }

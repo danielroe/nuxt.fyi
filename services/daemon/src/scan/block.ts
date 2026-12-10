@@ -6,6 +6,8 @@
  * page usually arrives with a 403/429/503 of its own.
  */
 
+import { extractTitle } from './tags.ts'
+
 export type BlockSignal
   = | 'cloudflare-challenge'
     | 'datadome'
@@ -27,6 +29,7 @@ const BLOCK_STATUSES: Record<number, BlockSignal> = {
 }
 
 export function detectBlock(status: number, headers: Headers, html: string): BlockSignal | null {
+  const title = extractTitle(html)
   // `/cdn-cgi/challenge-platform/` alone is not a block: Cloudflare injects its JS
   // Detections script into ordinary 200 responses, so matching it on a real page would
   // flag every CF-fronted site. Only the interstitial itself counts, identified by the
@@ -34,7 +37,7 @@ export function detectBlock(status: number, headers: Headers, html: string): Blo
   if (
     headers.get('cf-mitigated') === 'challenge'
     || html.includes('__cf_chl_')
-    || /<title[^>]*>\s*(?:just a moment|attention required!\s*\|\s*cloudflare)/i.test(html)
+    || (title !== null && /^(?:just a moment|attention required!\s*\|\s*cloudflare)/i.test(title))
     || (status !== 200 && html.includes('/cdn-cgi/challenge-platform/'))
   ) {
     return 'cloudflare-challenge'
@@ -48,7 +51,7 @@ export function detectBlock(status: number, headers: Headers, html: string): Blo
   if (
     (/akamaighost/i.test(server) && status >= 400)
     || html.includes('errors.edgesuite.net')
-    || (/<title[^>]*>\s*access denied/i.test(html) && /Reference&#32;#|Reference #\d/.test(html))
+    || (title !== null && /^access denied/i.test(title) && /Reference&#32;#|Reference #\d/.test(html))
   ) {
     return 'akamai'
   }
