@@ -2,12 +2,13 @@ import { defineCachedFunction } from 'nitro/cache'
 import { defineEventHandler, getQuery } from 'nuxt/server'
 import type { HitsResponse, Signal } from '#shared/api'
 import { isSiteCategory, type SiteCategory } from '#shared/utils/categories'
+import { PAGE_SIZE, parsePage } from '#shared/utils/page'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 import { one, query, type ScanRow } from '../utils/db'
 import { fixtureHits } from '../utils/fixtures'
 import { imageSourcesFor } from '../utils/image-url'
 
-const PAGE_SIZE = 30
+const MAX_CACHED_PAGE = 50
 
 // Allowlist of safe sort columns. ORDER BY resolves an output alias only as a bare
 // column reference, not inside an expression, so the rank sort names its COALESCE again.
@@ -34,11 +35,9 @@ interface HitsParams {
 async function queryHits ({ page, version, category, sortKey, order, q }: HitsParams): Promise<HitsResponse> {
   const sortCol = SORTS[sortKey]!
   // Rank 1 = most popular, so the natural order is ascending; unranked rows go last.
-  const isRank = sortKey === 'rank'
-  const rankOrder = isRank ? (order === 'DESC' ? 'DESC' : 'ASC') : order
-  const orderClause = isRank
-    ? `${sortCol} IS NULL, ${sortCol} ${rankOrder}, s.scanned_at DESC`
-    : `${sortCol} ${order}`
+  const orderClause = sortKey === 'rank'
+    ? `${sortCol} IS NULL, ${sortCol} ${order}, s.scanned_at DESC, s.domain ASC`
+    : `${sortCol} ${order}, s.domain ASC`
 
   let where = `s.is_nuxt = 1 AND (s.screenshot_key IS NOT NULL OR s.og_image_key IS NOT NULL)`
   const params: unknown[] = []
@@ -130,15 +129,16 @@ export default defineEventHandler((event): HitsResponse | Promise<HitsResponse> 
     const hits = fixtureHits.hits.filter(hit => hit.siteCategory === category)
     return { ...fixtureHits, total: hits.length, pageCount: Math.min(1, hits.length), hits }
   }
-  const page = Math.max(1, Number(eventQuery.page) || 1)
+  const page = parsePage(eventQuery.page)
   const version = typeof eventQuery.version === 'string' ? eventQuery.version : null
-  const sortKey = typeof eventQuery.sort === 'string' && SORTS[eventQuery.sort] ? eventQuery.sort : 'scanned_at'
+  const sortKey = typeof eventQuery.sort === 'string' && Object.hasOwn(SORTS, eventQuery.sort) ? eventQuery.sort : 'scanned_at'
   const orderRaw = typeof eventQuery.order === 'string' ? eventQuery.order.toLowerCase() : 'desc'
   const order = orderRaw === 'asc' ? 'ASC' : 'DESC'
   const q = sanitizeSearchTerm(eventQuery.q)
 
   const params: HitsParams = { page, version, category, sortKey, order, q }
-  // Filtered queries skip the cache: `q` is a user-supplied free-form string, so caching
-  // it would let arbitrary requests mint unbounded cache entries.
-  return q ? queryHits(params) : queryHitsCached(params)
+  // Filtered queries, deep pages, and explicit version strings skip the cache so
+  // arbitrary requests cannot mint unbounded cache entries.
+  const cacheable = !q && page <= MAX_CACHED_PAGE && (!version || version === 'unknown')
+  return cacheable ? queryHitsCached(params) : queryHits(params)
 })

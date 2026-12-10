@@ -2,6 +2,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import type { HitsResponse } from '#shared/api'
 import { categoryLabel, isSiteCategory, SITE_CATEGORIES } from '#shared/utils/categories'
+import { parsePage } from '#shared/utils/page'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 
 const SORTS = ['scanned_at', 'rank', 'seen_count', 'confidence'] as const
@@ -23,7 +24,7 @@ const SORT_OPTIONS: ReadonlyArray<{ key: Sort, label: string, defaultOrder: Orde
 ]
 
 const route = useRoute('hits-list')
-const page = computed(() => Math.max(1, Number(route.query.page) || 1))
+const page = computed(() => parsePage(route.query.page))
 const version = computed(() => typeof route.query.version === 'string' ? route.query.version : null)
 const category = computed(() => isSiteCategory(route.query.category) ? route.query.category : null)
 const sort = computed<Sort>(() => (route.params.sort || 'scanned_at') as Sort)
@@ -51,8 +52,14 @@ useHead({
 // unfiltered list. Keeping `q` out of the universal fetch means SSR and the first client
 // render produce identical markup, so hydration matches; it also keeps `/hits?q=…` from
 // being a crawlable, indexable surface or a cache-cardinality vector on the server.
+const baseParams = computed(() => ({ page: page.value, version: version.value, category: category.value, sort: sort.value, order: order.value }))
+const unfilteredQuery = ref(baseParams.value)
+watch([baseParams, searchTerm], ([params, q]) => {
+  if (!q) unfilteredQuery.value = params
+})
+
 const { data, pending } = await useFetch('/api/hits', {
-  query: computed(() => ({ page: page.value, version: version.value, category: category.value, sort: sort.value, order: order.value })),
+  query: unfilteredQuery,
   lazy: true,
 })
 
@@ -262,6 +269,8 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
             <HitImage
               :image="hit.image"
               :alt="`Homepage screenshot of ${hit.domain}`"
+              :width="640"
+              :height="400"
               :loading="index < 2 ? 'eager' : 'lazy'"
               :fetchpriority="index === 0 ? 'high' : 'auto'"
             />
@@ -273,7 +282,7 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
               <span class="tag">{{ hit.version ? `v${hit.version}` : 'version ?' }}</span>
               <span v-if="hit.siteCategory" class="tag"><span class="sr-only">category </span>{{ categoryLabel(hit.siteCategory) }}</span>
               <span v-if="hit.rank" class="rank" :title="`Tranco rank ${hit.rank}`">
-                <span class="sr-only">Tranco rank </span>#{{ hit.rank.toLocaleString() }}
+                <span class="sr-only">Tranco rank </span>#{{ fmtNumber(hit.rank) }}
               </span>
               <span class="muted"><span class="sr-only">confidence </span>conf {{ hit.confidence }}</span>
               <span class="muted"><span class="sr-only">scanned </span><NuxtTime :datetime="hit.scannedAt" relative /></span>

@@ -13,6 +13,7 @@
     "dev:fixtures": "NUXT_FIXTURES=1 nuxt dev --dotenv ../.env",
     "postinstall": "nuxt prepare",
     "preview": "node .output/server/index.mjs",
+    "test": "node --test 'shared/**/*.test.ts' 'app/**/*.test.ts'",
     "test:types": "nuxt typecheck"
   },
   "dependencies": {

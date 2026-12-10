@@ -1,5 +1,5 @@
-import { defineCachedHandler } from 'nitro/cache'
-import { getQuery } from 'nuxt/server'
+import { defineCachedFunction } from 'nitro/cache'
+import { defineEventHandler, getQuery } from 'nuxt/server'
 import type { RecentResponse } from '#shared/api'
 import { query } from '../utils/db'
 
@@ -14,15 +14,14 @@ const SORTS: Record<string, string> = {
 
 const FILTERS = new Set(['all', 'nuxt', 'not-nuxt', 'error', 'pending'])
 
-export default defineCachedHandler(async (event): Promise<RecentResponse> => {
-  const eventQuery = getQuery(event)
-  const limit = Math.min(200, Math.max(1, Number(eventQuery.limit) || 100))
+interface RecentParams {
+  limit: number
+  sortKey: string
+  order: 'ASC' | 'DESC'
+  filter: string
+}
 
-  const sortKey = typeof eventQuery.sort === 'string' && SORTS[eventQuery.sort] ? eventQuery.sort : 'last_seen'
-  const orderRaw = typeof eventQuery.order === 'string' ? eventQuery.order.toLowerCase() : 'desc'
-  const order = orderRaw === 'asc' ? 'ASC' : 'DESC'
-  const filter = typeof eventQuery.filter === 'string' && FILTERS.has(eventQuery.filter) ? eventQuery.filter : 'all'
-
+async function queryRecent(_event: unknown, { limit, sortKey, order, filter }: RecentParams): Promise<RecentResponse> {
   const sortCol = SORTS[sortKey]!
   // Push unscanned rows to the end regardless of direction when sorting by a scans column.
   const orderClause = sortCol.startsWith('s.')
@@ -74,14 +73,23 @@ export default defineCachedHandler(async (event): Promise<RecentResponse> => {
       error: r.error,
     })),
   }
-}, {
+}
+
+const queryRecentCached = defineCachedFunction(queryRecent, {
   swr: true,
   maxAge: 1,
-  // The cached handler strips the query string from the request it passes to the handler
-  // unless the parameters are listed here.
-  allowQuery: ['limit', 'sort', 'order', 'filter'],
-  getKey: event => {
-    const eventQuery = getQuery(event)
-    return `recent:${eventQuery.limit ?? 100}:${eventQuery.sort ?? 'last_seen'}:${eventQuery.order ?? 'desc'}:${eventQuery.filter ?? 'all'}`
-  },
+  getKey: (_event, { limit, sortKey, order, filter }) =>
+    `recent:${limit}:${sortKey}:${order.toLowerCase()}:${filter}`,
+})
+
+export default defineEventHandler((event): Promise<RecentResponse> => {
+  const eventQuery = getQuery(event)
+  const rawLimit = Number(eventQuery.limit)
+  const limit = Number.isInteger(rawLimit) && rawLimit !== 0 ? Math.min(200, Math.max(1, rawLimit)) : 100
+  const sortKey = typeof eventQuery.sort === 'string' && Object.hasOwn(SORTS, eventQuery.sort) ? eventQuery.sort : 'last_seen'
+  const orderRaw = typeof eventQuery.order === 'string' ? eventQuery.order.toLowerCase() : 'desc'
+  const order = orderRaw === 'asc' ? 'ASC' : 'DESC'
+  const filter = typeof eventQuery.filter === 'string' && FILTERS.has(eventQuery.filter) ? eventQuery.filter : 'all'
+
+  return queryRecentCached(event, { limit, sortKey, order, filter })
 })

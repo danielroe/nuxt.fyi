@@ -74,7 +74,7 @@ const backTo = computed<RouteLocationRaw>(() => {
           :title="`more ${categoryLabel(data.siteCategory)} sites`"
         ><span class="sr-only">category </span>{{ categoryLabel(data.siteCategory) }}</NuxtLink>
         <span v-else-if="data.siteCategory" class="tag"><span class="sr-only">category </span>{{ categoryLabel(data.siteCategory) }}</span>
-        <span v-if="data.rank" class="rank" :title="`Tranco popularity rank`">#{{ data.rank.toLocaleString() }}</span>
+        <span v-if="data.rank" class="rank" :title="`Tranco popularity rank`">#{{ fmtNumber(data.rank) }}</span>
       </h1>
       <p v-if="data.title" class="muted">{{ data.title }}</p>
       <p>

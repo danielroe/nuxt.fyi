@@ -106,7 +106,7 @@ function reveal(): void { revealed.value = true }
       type="button"
       class="nsfw-reveal"
       :aria-pressed="revealed"
-      @click="reveal"
+      @click.prevent.stop="reveal"
     >
       <span class="nsfw-label">NSFW</span>
       <span class="nsfw-hint">{{ revealed ? 'shown' : 'click to show' }}</span>
