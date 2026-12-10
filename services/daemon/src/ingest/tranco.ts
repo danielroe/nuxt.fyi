@@ -4,6 +4,9 @@ import { getMeta, setMeta } from '../db/meta.ts'
 import type { Db } from '../db/client.ts'
 
 const TRANCO_URL = 'https://tranco-list.eu/top-1m.csv.zip'
+const FETCH_TIMEOUT_MS = 60_000
+const MAX_INT4 = 2_147_483_647
+const VALID_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 const INGESTED_AT_KEY = 'tranco_ingested_at'
 /** Re-download only when this stale; the daemon calls in every 24h and restarts are cheap. */
 const SKIP_IF_FRESHER_MS = 20 * 60 * 60 * 1000
@@ -32,7 +35,7 @@ export function* parseTrancoCsv(csv: string): Generator<TrancoRow> {
     if (comma === -1) continue
     const rank = Number(line.slice(0, comma))
     const domain = line.slice(comma + 1).toLowerCase().trim()
-    if (!Number.isFinite(rank) || !domain) continue
+    if (!Number.isInteger(rank) || rank <= 0 || rank > MAX_INT4 || domain.length > 253 || !VALID_DOMAIN_RE.test(domain)) continue
     yield { domain, rank }
   }
 }
@@ -62,7 +65,7 @@ export async function ingestTranco(db: Db, opts: { force?: boolean } = {}): Prom
   }
 
   log.info(`[tranco] downloading ${TRANCO_URL}`)
-  const res = await fetch(TRANCO_URL)
+  const res = await fetch(TRANCO_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
   if (!res.ok) throw new Error(`tranco returned ${res.status}`)
 
   const archive = unzipSync(new Uint8Array(await res.arrayBuffer()))
@@ -74,13 +77,16 @@ export async function ingestTranco(db: Db, opts: { force?: boolean } = {}): Prom
     await tx.exec(`CREATE TEMP TABLE ${STAGING_TABLE} (domain text PRIMARY KEY, rank integer NOT NULL) ON COMMIT DROP`)
 
     let chunk: TrancoRow[] = []
+    let staged = 0
     for (const row of parseTrancoCsv(new TextDecoder().decode(csvBytes))) {
       chunk.push(row)
+      staged++
       if (chunk.length >= STAGE_CHUNK) {
         await stageChunk(tx, chunk)
         chunk = []
       }
     }
+    if (staged === 0) throw new Error('tranco CSV contained no valid rows')
     await stageChunk(tx, chunk)
 
     await tx.exec('DELETE FROM tranco_rank')

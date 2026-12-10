@@ -1,6 +1,7 @@
 import ImageKit, { toFile } from '@imagekit/nodejs'
 import { config } from './config.ts'
 import { log } from './log.ts'
+import { readResponseBytes } from './read-bytes.ts'
 
 /**
  * Thin wrapper around @imagekit/nodejs for the daemon's og:image uploads. The screenshot
@@ -131,9 +132,9 @@ export async function uploadOgImage(domain: string, ogImageUrl: string): Promise
       log.warn(`[imagekit] og:image ${ogImageUrl} has non-image content-type ${type}`)
       return null
     }
-    const buf = new Uint8Array(await res.arrayBuffer())
-    if (buf.byteLength > OG_MAX_BYTES) {
-      log.warn(`[imagekit] og:image ${ogImageUrl} is ${buf.byteLength} bytes; skipping`)
+    const buf = await readResponseBytes(res, OG_MAX_BYTES)
+    if (!buf) {
+      log.warn(`[imagekit] og:image ${ogImageUrl} exceeds ${OG_MAX_BYTES} bytes; skipping`)
       return null
     }
     const ext = extensionFromMime(type)

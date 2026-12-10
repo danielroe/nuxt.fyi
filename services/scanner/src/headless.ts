@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium, type BrowserContext } from 'playwright'
+import { chromium, type BrowserContext, type Page } from 'playwright'
 import { consola } from 'consola'
 import { extractPageText } from './page-text.ts'
 
@@ -35,62 +35,113 @@ else {
   catch { /* noop */ }
 }
 
-let contextPromise: Promise<BrowserContext> | null = null
-let profileDir: string | null = null
-let contextAlive = false
-
-async function launchContext(): Promise<BrowserContext> {
-  profileDir = mkdtempSync(join(tmpdir(), 'nuxt-fyi-chromium-'))
-  const args: string[] = []
-  if (EXTENSION_AVAILABLE) {
-    args.push(
-      `--disable-extensions-except=${EXTENSION_DIR}`,
-      `--load-extension=${EXTENSION_DIR}`,
-    )
-  }
-  // launchPersistentContext is required because Chromium only loads unpacked extensions
-  // when given a user-data-dir. The profile is torn down on close.
-  const ctx = await chromium.launchPersistentContext(profileDir, {
-    headless: true,
-    channel: 'chromium',
-    args,
-    viewport: { width: 1280, height: 800 },
-    userAgent: 'Mozilla/5.0 (compatible; NuxtFyi/0.1; +https://nuxt.fyi)',
-  })
-  contextAlive = true
-  ctx.on('close', () => {
-    contextAlive = false
-    log.warn('browser context closed unexpectedly; next scan will rebuild')
-  })
-  return ctx
+export interface ClosableContext {
+  close(): Promise<void>
+  on(event: 'close', listener: () => void): unknown
 }
 
-async function getContext(): Promise<BrowserContext> {
-  if (contextPromise) {
+interface ManagedContext<T extends ClosableContext> {
+  ctx: T
+  dir: string
+  alive: boolean
+}
+
+export function createContextManager<T extends ClosableContext>(opts: {
+  createDir: () => string
+  removeDir: (dir: string) => void
+  launch: (dir: string) => Promise<T>
+}) {
+  let active: Promise<ManagedContext<T>> | null = null
+
+  async function tearDown(entry: ManagedContext<T>): Promise<void> {
+    entry.alive = false
+    try { await entry.ctx.close() } catch { /* noop */ }
+    try { opts.removeDir(entry.dir) } catch { /* noop */ }
+  }
+
+  async function launchManaged(): Promise<ManagedContext<T>> {
+    const dir = opts.createDir()
     try {
-      const ctx = await contextPromise
-      if (contextAlive) return ctx
+      const ctx = await opts.launch(dir)
+      const entry: ManagedContext<T> = { ctx, dir, alive: true }
+      ctx.on('close', () => {
+        entry.alive = false
+        log.warn('browser context closed unexpectedly; next scan will rebuild')
+      })
+      return entry
     }
     catch (err) {
-      log.warn(`cached context rejected: ${(err as Error).message}; rebuilding`)
+      try { opts.removeDir(dir) } catch { /* noop */ }
+      throw err
     }
-    // Cached promise resolved to a dead context, or rejected outright. Tear down whatever
-    // state remains and re-launch on this call.
-    await closeBrowser()
   }
-  contextPromise = launchContext()
-  return contextPromise
+
+  async function get(): Promise<T> {
+    let pending = active
+    if (pending) {
+      try {
+        const entry = await pending
+        if (entry.alive) return entry.ctx
+      }
+      catch (err) {
+        log.warn(`cached context rejected: ${(err as Error).message}; rebuilding`)
+      }
+      if (active === pending) {
+        const stale = pending
+        active = (async () => {
+          await stale.then(tearDown, () => {})
+          return launchManaged()
+        })()
+      }
+      pending = active
+    }
+    if (!pending) {
+      pending = active = launchManaged()
+    }
+    try {
+      return (await pending).ctx
+    }
+    catch (err) {
+      if (active === pending) active = null
+      throw err
+    }
+  }
+
+  async function close(): Promise<void> {
+    const current = active
+    active = null
+    if (!current) return
+    await current.then(tearDown, () => {})
+  }
+
+  return { get, close }
 }
 
-export async function closeBrowser(): Promise<void> {
-  contextAlive = false
-  if (!contextPromise) return
-  try { (await contextPromise).close() } catch { /* noop */ }
-  contextPromise = null
-  if (profileDir) {
-    try { rmSync(profileDir, { recursive: true, force: true }) } catch { /* noop */ }
-    profileDir = null
-  }
+const contextManager = createContextManager<BrowserContext>({
+  createDir: () => mkdtempSync(join(tmpdir(), 'nuxt-fyi-chromium-')),
+  removeDir: dir => rmSync(dir, { recursive: true, force: true }),
+  launch: async (dir) => {
+    const args: string[] = []
+    if (EXTENSION_AVAILABLE) {
+      args.push(
+        `--disable-extensions-except=${EXTENSION_DIR}`,
+        `--load-extension=${EXTENSION_DIR}`,
+      )
+    }
+    // launchPersistentContext is required because Chromium only loads unpacked extensions
+    // when given a user-data-dir. The profile is torn down on close.
+    return chromium.launchPersistentContext(dir, {
+      headless: true,
+      channel: 'chromium',
+      args,
+      viewport: { width: 1280, height: 800 },
+      userAgent: 'Mozilla/5.0 (compatible; NuxtFyi/0.1; +https://nuxt.fyi)',
+    })
+  },
+})
+
+export function closeBrowser(): Promise<void> {
+  return contextManager.close()
 }
 
 const GTM_CONSENT_COOKIE = {
@@ -133,6 +184,74 @@ export interface ScreenshotResult {
   pageText: string
 }
 
+export async function runWithPageBudget<T>(
+  budgetMs: number,
+  run: (registerPage: (page: { close(): Promise<void> }) => void) => Promise<T>,
+): Promise<T> {
+  let activePage: { close(): Promise<void> } | null = null
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const registerPage = (page: { close(): Promise<void> }) => {
+    activePage = page
+    if (timedOut) {
+      void page.close().catch(() => {})
+      throw new Error(`screenshot budget of ${budgetMs}ms exceeded`)
+    }
+  }
+
+  const work = run(registerPage)
+  work.catch(() => {})
+
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true
+          void activePage?.close().catch(() => {})
+          reject(new Error(`screenshot budget of ${budgetMs}ms exceeded`))
+        }, budgetMs)
+        timer.unref()
+      }),
+    ])
+  }
+  finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'TimeoutError'
+}
+
+export async function navigateToPage(
+  page: Pick<Page, 'goto' | 'waitForLoadState' | 'url'>,
+  url: string,
+): Promise<void> {
+  let timedOut = false
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12_000 })
+  }
+  catch (err) {
+    if (isTimeoutError(err)) {
+      timedOut = true
+    }
+    else {
+      throw err
+    }
+  }
+  if (!timedOut) {
+    await page.waitForLoadState('networkidle', { timeout: 3_000 }).catch((err) => {
+      if (!isTimeoutError(err)) throw err
+    })
+  }
+  const currentUrl = page.url()
+  if (currentUrl.startsWith('chrome-error://') || (timedOut && currentUrl === 'about:blank')) {
+    throw new Error(`navigation failed: ${currentUrl}`)
+  }
+}
+
 /**
  * Captures a JPEG screenshot of `url` and returns the bytes in memory along with the
  * viewport dimensions. The scanner streams the bytes straight to ImageKit; nothing is
@@ -140,22 +259,18 @@ export interface ScreenshotResult {
  * browser page open regardless of which inner step hangs (goto, banner sweep, capture).
  */
 export async function screenshot(url: string, domain: string, budgetMs: number): Promise<ScreenshotResult> {
-  return await Promise.race([
-    captureScreenshot(url, domain),
-    new Promise<ScreenshotResult>((_, reject) => {
-      setTimeout(
-        () => reject(new Error(`screenshot budget of ${budgetMs}ms exceeded`)),
-        budgetMs,
-      ).unref()
-    }),
-  ])
+  return runWithPageBudget(budgetMs, registerPage => captureScreenshot(url, domain, registerPage))
 }
 
 const VIEWPORT_WIDTH = 1280
 const VIEWPORT_HEIGHT = 800
 
-async function captureScreenshot(url: string, domain: string): Promise<ScreenshotResult> {
-  const context = await getContext()
+async function captureScreenshot(
+  url: string,
+  domain: string,
+  registerPage: (page: { close(): Promise<void> }) => void,
+): Promise<ScreenshotResult> {
+  const context = await contextManager.get()
 
   let parsedDomain = domain
   try { parsedDomain = new URL(url).hostname } catch { /* noop */ }
@@ -166,24 +281,18 @@ async function captureScreenshot(url: string, domain: string): Promise<Screensho
   ]).catch(() => { /* invalid domain */ })
 
   const page = await context.newPage()
-  await page.addInitScript(() => {
-    try {
-      localStorage.setItem('cookieconsent_status', 'allow')
-      localStorage.setItem('cookie-consent', 'accepted')
-      localStorage.setItem('OptanonAlertBoxClosed', new Date().toISOString())
-    } catch { /* noop */ }
-  })
-
-  page.setDefaultTimeout(10_000)
   try {
-    try {
-      await page.goto(url, { waitUntil: 'networkidle', timeout: 12_000 })
-    }
-    catch {
-      // Many news sites fire perpetual analytics beacons and never reach networkidle;
-      // settle for DOM-ready, and if even that times out screenshot whatever's painted.
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 8_000 }).catch(() => { /* noop */ })
-    }
+    registerPage(page)
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('cookieconsent_status', 'allow')
+        localStorage.setItem('cookie-consent', 'accepted')
+        localStorage.setItem('OptanonAlertBoxClosed', new Date().toISOString())
+      } catch { /* noop */ }
+    })
+
+    page.setDefaultTimeout(10_000)
+    await navigateToPage(page, url)
 
     await page.waitForTimeout(800)
     const pageText = await extractPageText(page)
@@ -198,7 +307,8 @@ async function captureScreenshot(url: string, domain: string): Promise<Screensho
       timeout: 30_000,
     })
     return { bytes, width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT, pageText }
-  } finally {
+  }
+  finally {
     await page.close().catch(() => { /* noop */ })
   }
 }

@@ -84,3 +84,26 @@ test('a failed registry request leaves the stored list alone', async () => {
     await db.close()
   }
 })
+
+test('an empty or malformed registry payload leaves stored versions intact', async () => {
+  const db = await createTestDb()
+  try {
+    await db.query(`INSERT INTO nuxt_versions (version, updated_at) VALUES ('4.0.0', 1)`)
+    for (const payload of [
+      JSON.stringify({ versions: {} }),
+      JSON.stringify({ versions: [{}] }),
+      JSON.stringify({ versions: { '4.0.0garbage': {} } }),
+      JSON.stringify({ versions: { '4.0.0-rc..1': {} } }),
+    ]) {
+      await withStubbedRegistry(payload, async () => {
+        await assert.rejects(ingestNuxtVersions(db, { force: true }), /no versions/)
+      })
+    }
+    const rows = await db.query<{ version: string }>('SELECT version FROM nuxt_versions')
+    assert.deepEqual(rows, [{ version: '4.0.0' }])
+    assert.equal(await getMeta(db, 'nuxt_versions_ingested_at'), null)
+  }
+  finally {
+    await db.close()
+  }
+})

@@ -1,6 +1,7 @@
 import { AtpAgent } from '@atproto/api'
 import { config } from '../config.ts'
 import { log } from '../log.ts'
+import { readResponseBytes } from '../read-bytes.ts'
 import { imagekitUrl, type PostImageInput, type PostImageSource } from './image.ts'
 
 let agent: AtpAgent | null = null
@@ -77,19 +78,20 @@ export async function uploadCardThumb(
     try {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 10_000)
-      let res: Response
+      let buf: Uint8Array | null
+      let type: string
       try {
-        res = await fetch(url, { signal: controller.signal, redirect: 'follow' })
+        const res = await fetch(url, { signal: controller.signal, redirect: 'follow' })
+        if (!res.ok) {
+          log.warn(`[bluesky] ${label} fetch returned ${res.status} for ${context}`)
+          continue
+        }
+        type = res.headers.get('content-type') || 'image/jpeg'
+        buf = await readResponseBytes(res, MAX_IMAGE_BYTES)
       }
       finally { clearTimeout(timer) }
-      if (!res.ok) {
-        log.warn(`[bluesky] ${label} fetch returned ${res.status} for ${context}`)
-        continue
-      }
-      const type = res.headers.get('content-type') || 'image/jpeg'
-      const buf = new Uint8Array(await res.arrayBuffer())
-      if (buf.byteLength > MAX_IMAGE_BYTES) {
-        log.warn(`[bluesky] ${label} for ${context} is ${buf.byteLength} bytes (>${MAX_IMAGE_BYTES}); trying next source`)
+      if (!buf) {
+        log.warn(`[bluesky] ${label} for ${context} exceeds ${MAX_IMAGE_BYTES} bytes; trying next source`)
         continue
       }
       const uploaded = await agent.uploadBlob(buf, { encoding: type.split(';')[0]!.trim() })

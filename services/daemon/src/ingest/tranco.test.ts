@@ -146,3 +146,23 @@ test('a forced ingest ignores the freshness window', async () => {
     await db.close()
   }
 })
+
+test('parsing drops non-integer, non-positive, int4-overflow ranks and invalid domains', () => {
+  const overlongLabel = `${'a'.repeat(64)}.example`
+  const bad = `0,zero.example\n-1,neg.example\n1.5,float.example\n3000000000,big.example\n1,not a domain\n1,${overlongLabel}\n2,good.example`
+  assert.deepEqual([...parseTrancoCsv(bad)], [{ domain: 'good.example', rank: 2 }])
+})
+
+test('an empty or unusable CSV leaves existing tranco ranks intact', async () => {
+  const db = await createTestDb()
+  try {
+    await seedScans(db, ['keep.example'])
+    await ingestCsv(db, '1,keep.example')
+    await assert.rejects(ingestCsv(db, `garbage\n0,bad.example\n1,not a domain\n1,${'a'.repeat(64)}.example`), /no valid rows/)
+    const rows = await db.query<{ domain: string, rank: number }>('SELECT domain, rank FROM tranco_rank')
+    assert.deepEqual(rows, [{ domain: 'keep.example', rank: 1 }])
+  }
+  finally {
+    await db.close()
+  }
+})
