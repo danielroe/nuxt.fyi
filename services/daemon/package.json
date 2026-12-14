@@ -40,7 +40,7 @@
   "dependencies": {
     "@atproto/api": "^0.34.0",
     "@imagekit/nodejs": "^7.6.2",
-    "@vercel/oidc": "^5.0.1",
+    "@vercel/oidc": "^6.0.0",
     "@vercel/queue": "^0.12.0",
     "consola": "^3.4.0",
     "fflate": "^0.8.3",
