@@ -27,8 +27,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "rolldown": "1.4.0",
+    "@types/node": "26.6.12",
+    "rolldown": "1.5.0",
     "typescript": "6.0.3"
   }
 }
