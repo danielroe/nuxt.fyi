@@ -28,6 +28,7 @@ export async function persistOutcome(outcome: ScanOutcome): Promise<void> {
     http_status: outcome.httpStatus,
     hosting_platform: outcome.hostingPlatform,
     hosting_cdn: outcome.hostingCdn,
+    modules: outcome.modules,
     alt_text: outcome.vision?.altText ?? null,
     capture_quality: outcome.vision?.capture ?? null,
     site_category: outcome.vision?.category ?? null,

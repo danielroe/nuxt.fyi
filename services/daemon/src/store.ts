@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { SITE_CATEGORIES, type SiteCategory } from './categories.ts'
 import { config } from './config.ts'
+import type { NuxtModule } from './modules.ts'
 import { createDb, type Db, type PooledDb } from './db/client.ts'
 import type { VisionResult } from './scan/remote.ts'
 
@@ -74,6 +75,10 @@ export interface ScanRow {
   /** Third-party CDN fronting the site (e.g. 'cloudflare', 'fastly'), independent of
    *  the platform: vercel + cloudflare is a common combination. */
   hosting_cdn: string | null
+  /** Known Nuxt modules read from the page markup on a confirmed hit, e.g. '@nuxt/ui'.
+   *  Null when the markup was never read: non-Nuxt rows, and hits scanned before the
+   *  column existed until a rescan or `backfill-modules` reaches them. */
+  modules: NuxtModule[] | null
   /** ImageKit path (e.g. `/nuxt-fyi/screenshots/example.com.jpg`) for the screenshot
    *  uploaded at scan time. Null if upload failed or ImageKit isn't configured. */
   screenshot_key: string | null
@@ -201,11 +206,12 @@ export async function recordDetection(input: {
   httpStatus: number | null
   hostingPlatform: string | null
   hostingCdn: string | null
+  modules: NuxtModule[] | null
 }): Promise<void> {
   const now = Date.now()
   await getDb().query(`
-    INSERT INTO scans (domain, scanned_at, is_nuxt, nuxt_version, confidence, signals, final_url, title, og_image, redirected_to, error, outcome, block_signal, http_status, hosting_platform, hosting_cdn)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+    INSERT INTO scans (domain, scanned_at, is_nuxt, nuxt_version, confidence, signals, final_url, title, og_image, redirected_to, error, outcome, block_signal, http_status, hosting_platform, hosting_cdn, modules)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
     ON CONFLICT (domain) DO UPDATE SET
       scanned_at = excluded.scanned_at,
       is_nuxt = excluded.is_nuxt,
@@ -221,7 +227,8 @@ export async function recordDetection(input: {
       block_signal = excluded.block_signal,
       http_status = excluded.http_status,
       hosting_platform = excluded.hosting_platform,
-      hosting_cdn = excluded.hosting_cdn
+      hosting_cdn = excluded.hosting_cdn,
+      modules = excluded.modules
   `, [
     input.domain,
     now,
@@ -239,6 +246,7 @@ export async function recordDetection(input: {
     input.httpStatus,
     input.hostingPlatform,
     input.hostingCdn,
+    input.modules,
   ])
 }
 
@@ -376,12 +384,56 @@ export async function recordSiteCategory(domain: string, category: SiteCategory)
   await getDb().query('UPDATE scans SET site_category = $1 WHERE domain = $2', [category, domain])
 }
 
+export interface ModuleBackfillRow {
+  domain: string
+  final_url: string | null
+  modules: NuxtModule[] | null
+}
+
+/**
+ * Confirmed hits for the module backfill, in domain order so `after` can resume a run.
+ * Rows whose markup has already been read are skipped unless `all` is set.
+ */
+export async function listModuleBackfillRows(options: { all?: boolean, after?: string | null, limit?: number | null } = {}): Promise<ModuleBackfillRow[]> {
+  const conditions = ['is_nuxt = 1', 'redirected_to IS NULL']
+  const params: unknown[] = []
+  if (!options.all) conditions.push('modules IS NULL')
+  if (options.after) {
+    params.push(options.after)
+    conditions.push(`domain > $${params.length}`)
+  }
+  let limit = ''
+  if (options.limit) {
+    params.push(options.limit)
+    limit = `LIMIT $${params.length}`
+  }
+  return getDb().query<ModuleBackfillRow>(`
+    SELECT domain, final_url, modules
+    FROM scans
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY domain
+    ${limit}
+  `, params)
+}
+
+/**
+ * Modules-only update for the module backfill. Skipped, returning false, when the row is no
+ * longer a confirmed hit, so a downgrade written since the row was listed stands.
+ */
+export async function recordModules(domain: string, modules: NuxtModule[]): Promise<boolean> {
+  const rows = await getDb().query<{ domain: string }>(
+    'UPDATE scans SET modules = $1 WHERE domain = $2 AND is_nuxt = 1 AND redirected_to IS NULL RETURNING domain',
+    [modules, domain],
+  )
+  return rows.length > 0
+}
+
 export async function recordScan(
   row: Omit<ScanRow, 'scanned_at'> & { scanned_at?: number },
 ): Promise<void> {
   await getDb().query(`
-    INSERT INTO scans (domain, scanned_at, is_nuxt, nuxt_version, confidence, signals, final_url, title, og_image, redirected_to, error, screenshot_key, og_image_key, nsfw_label, nsfw_score, nsfw_categories, nsfw_classified_at, outcome, block_signal, http_status, hosting_platform, hosting_cdn, alt_text, capture_quality, site_category, vision_model)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+    INSERT INTO scans (domain, scanned_at, is_nuxt, nuxt_version, confidence, signals, final_url, title, og_image, redirected_to, error, screenshot_key, og_image_key, nsfw_label, nsfw_score, nsfw_categories, nsfw_classified_at, outcome, block_signal, http_status, hosting_platform, hosting_cdn, alt_text, capture_quality, site_category, vision_model, modules)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
     ON CONFLICT (domain) DO UPDATE SET
       scanned_at = excluded.scanned_at,
       is_nuxt = excluded.is_nuxt,
@@ -407,7 +459,9 @@ export async function recordScan(
       alt_text = excluded.alt_text,
       capture_quality = excluded.capture_quality,
       site_category = excluded.site_category,
-      vision_model = excluded.vision_model
+      vision_model = excluded.vision_model,
+      -- A hit whose markup couldn't be read keeps the modules of the last readable scan.
+      modules = CASE WHEN excluded.is_nuxt = 1 THEN COALESCE(excluded.modules, scans.modules) ELSE excluded.modules END
   `, [
     row.domain,
     row.scanned_at ?? Date.now(),
@@ -435,6 +489,7 @@ export async function recordScan(
     row.capture_quality,
     row.site_category,
     row.vision_model,
+    row.modules,
   ])
 }
 
@@ -634,6 +689,7 @@ export interface RefreshCandidate {
   nuxt_version: string | null
   confidence: number
   signals: string
+  modules: NuxtModule[] | null
   outcome: string
 }
 
@@ -653,7 +709,7 @@ export async function listRefreshCandidates(opts: { nuxtOnly: boolean, blockedOn
         ? `outcome = 'error'`
         : opts.nuxtOnly ? 'is_nuxt = 1' : '1 = 1'
   return getDb().query<RefreshCandidate>(`
-    SELECT domain, is_nuxt, nuxt_version, confidence, signals, outcome FROM scans
+    SELECT domain, is_nuxt, nuxt_version, confidence, signals, modules, outcome FROM scans
     WHERE redirected_to IS NULL AND ${where}
     ORDER BY domain
   `)

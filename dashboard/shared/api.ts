@@ -57,6 +57,9 @@ export interface HitRow {
   image: ImageSources
   /** Coarse bucket from the vision model (e.g. 'docs', 'saas'). */
   siteCategory: string | null
+  /** Known Nuxt modules read from the page markup (e.g. '@nuxt/ui'). Null when the markup
+   *  hasn't been read since module detection was added. */
+  modules: string[] | null
   // `domains.seen_count` is set on insert, but the LEFT JOIN can theoretically miss
   // (no observed cases in practice). Keep nullable for safety.
   seenCount: number | null
@@ -93,6 +96,8 @@ export interface HitDetailResponse {
   httpStatus: number | null
   hostingPlatform: string | null
   hostingCdn: string | null
+  /** See `HitRow.modules`. */
+  modules: string[] | null
   image: ImageSources
   /** Coarse bucket from the vision model (e.g. 'docs', 'saas'). */
   siteCategory: string | null

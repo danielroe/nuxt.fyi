@@ -190,6 +190,23 @@ test('detect publishes capture for a Nuxt hit and stores the merged detection', 
   assert.equal((await store.getScan('detect-nuxt.example'))?.is_nuxt, 0)
 })
 
+test('detect stores the modules read from a hit and keeps them through a held downgrade', async () => {
+  pages['https://detect-modules.example/'] = { html: NUXT_HTML.replace('</head>', '<style id="nuxt-ui-colors">:root{}</style></head>') }
+  const { publisher } = recordingPublisher()
+
+  await handleDetect({ domain: 'detect-modules.example', reason: 'firehose' }, { publish: publisher })
+  assert.deepEqual((await store.getScan('detect-modules.example'))?.modules, ['@nuxt/ui'])
+
+  pages['https://detect-modules.example/'] = { html: PLAIN_HTML }
+  await handleDetect({ domain: 'detect-modules.example', reason: 'rescan' }, { publish: publisher })
+  const held = await store.getScan('detect-modules.example')
+  assert.equal(held?.is_nuxt, 1)
+  assert.deepEqual(held?.modules, ['@nuxt/ui'])
+
+  await handleDetect({ domain: 'detect-modules.example', reason: 'rescan' }, { publish: publisher })
+  assert.equal((await store.getScan('detect-modules.example'))?.modules, null)
+})
+
 test('detect publishes detection for the destination of a cross-domain redirect', async () => {
   pages['https://detect-redirect.example/'] = { html: PLAIN_HTML, url: 'https://detect-destination.example/' }
   const { publisher, sent } = recordingPublisher()
