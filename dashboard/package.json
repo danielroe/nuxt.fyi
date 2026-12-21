@@ -20,8 +20,8 @@
     "@nuxt/image": "^2.2.0",
     "@vercel/functions": "^4.0.0",
     "defu": "^6.1.7",
-    "nitro": "^3.0.261103-rc",
-    "nuxt": "npm:nuxt-nightly@5.0.0-2612132136-9c79a4c",
+    "nitro": "^3.0.261221-rc",
+    "nuxt": "^5.0.0-alpha.0",
     "vue": "^3.5.0",
     "vue-router": "^5.0.7"
   },

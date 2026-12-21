@@ -2,21 +2,7 @@ packages:
   - 'services/*'
   - 'dashboard'
 allowBuilds:
-  '@parcel/watcher': true
-  # core-js postinstall is just a sponsorship banner; safe to skip.
-  core-js: false
-  esbuild: true
   sharp: true
 minimumReleaseAgeExclude:
-  - '@atproto/api@0.20.6'
-  - '@nuxt/kit-nightly@5.0.0-2610221052-8c52432'
-  - '@nuxt/nitro-server-nightly@5.0.0-2610221052-8c52432'
-  - '@nuxt/schema-nightly@5.0.0-2610221052-8c52432'
-  - '@nuxt/vite-builder-nightly@5.0.0-2610221052-8c52432'
-  - '@nuxt/vite-server-nightly@5.0.0-2610221052-8c52432'
-  - nuxt-nightly@5.0.0-2610221052-8c52432
-  - h3@2.0.8
-  - unrouting@0.3.1
-  - '@ai-sdk/gateway@4.0.162'
-  - '@ai-sdk/provider-utils@5.0.88'
-  - ai@7.1.0
+  - env-runner@0.3.13
+  - nitro@3.0.261221-rc
