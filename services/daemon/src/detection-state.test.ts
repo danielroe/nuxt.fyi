@@ -13,6 +13,7 @@ function outcome(over: Partial<DetectionOutcome> & { isNuxt?: boolean, version?:
     httpStatus: 200,
     hostingPlatform: null,
     hostingCdn: null,
+    modules: [],
     finalUrl: 'https://example.com/',
     title: null,
     description: null,
@@ -23,7 +24,7 @@ function outcome(over: Partial<DetectionOutcome> & { isNuxt?: boolean, version?:
   }
 }
 
-const existingHit = { is_nuxt: 1, nuxt_version: '4.4.8', confidence: 15, signals: '[{"name":"old"}]' }
+const existingHit = { is_nuxt: 1, nuxt_version: '4.4.8', confidence: 15, signals: '[{"name":"old"}]', modules: ['@nuxt/ui' as const] }
 
 test('a first sighting is written as observed', () => {
   const r = mergeDetection(undefined, outcome({ version: '4.1.0' }))
@@ -70,4 +71,24 @@ test('an errored observation leaves the stored detection untouched', () => {
   const r = mergeDetection(existingHit, outcome({ isNuxt: false, outcome: 'error', error: 'timeout' }))
   assert.equal(r.isNuxt, true)
   assert.equal(r.nuxtVersion, '4.4.8')
+})
+
+test('modules read on a confirmed hit replace the stored ones', () => {
+  const r = mergeDetection(existingHit, outcome({ modules: ['@nuxt/icon'] }))
+  assert.deepEqual(r.modules, ['@nuxt/icon'])
+})
+
+test('a hit whose markup could not be read keeps its modules', () => {
+  const r = mergeDetection(existingHit, outcome({ modules: null }))
+  assert.deepEqual(r.modules, ['@nuxt/ui'])
+})
+
+test('a blocked observation keeps the stored modules', () => {
+  const r = mergeDetection(existingHit, outcome({ isNuxt: false, outcome: 'blocked', blockSignal: 'datadome', modules: null }))
+  assert.deepEqual(r.modules, ['@nuxt/ui'])
+})
+
+test('a corroborated non-Nuxt reading clears the modules', () => {
+  const r = mergeDetection(existingHit, outcome({ isNuxt: false, modules: null }), { allowDowngrade: true })
+  assert.equal(r.modules, null)
 })

@@ -2,6 +2,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import type { HitsResponse } from '#shared/api'
 import { categoryLabel, isSiteCategory, SITE_CATEGORIES } from '#shared/utils/categories'
+import { isNuxtModule, NUXT_MODULES } from '#shared/utils/modules'
 import { sanitizeSearchTerm } from '#shared/utils/search-term'
 
 const SORTS = ['scanned_at', 'rank', 'seen_count', 'confidence'] as const
@@ -26,6 +27,7 @@ const route = useRoute('hits-list')
 const page = computed(() => Math.max(1, Number(route.query.page) || 1))
 const version = computed(() => typeof route.query.version === 'string' ? route.query.version : null)
 const category = computed(() => isSiteCategory(route.query.category) ? route.query.category : null)
+const module = computed(() => isNuxtModule(route.query.module) ? route.query.module : null)
 const sort = computed<Sort>(() => (route.params.sort || 'scanned_at') as Sort)
 const order = computed<Order>(() => (route.params.order || 'desc') as Order)
 
@@ -42,7 +44,8 @@ useHead({
     const label = opt?.label ?? 'newest'
     const p = page.value > 1 ? ` — page ${page.value}` : ''
     const kind = category.value ? `${categoryLabel(category.value)} ` : ''
-    return `Nuxt ${kind}sites (${label})${p} — nuxt.fyi`
+    const using = module.value ? ` using ${module.value}` : ''
+    return `Nuxt ${kind}sites${using} (${label})${p} — nuxt.fyi`
   },
   meta: () => searchTerm.value ? [{ name: 'robots', content: 'noindex' }] : [],
 })
@@ -52,7 +55,7 @@ useHead({
 // render produce identical markup, so hydration matches; it also keeps `/hits?q=…` from
 // being a crawlable, indexable surface or a cache-cardinality vector on the server.
 const { data, pending } = await useFetch('/api/hits', {
-  query: computed(() => ({ page: page.value, version: version.value, category: category.value, sort: sort.value, order: order.value })),
+  query: computed(() => ({ page: page.value, version: version.value, category: category.value, module: module.value, sort: sort.value, order: order.value })),
   lazy: true,
 })
 
@@ -64,7 +67,7 @@ let searchAbort: AbortController | null = null
 // Run after hydration so the initial client render matches SSR. Then keep `filtered` in
 // sync with `searchTerm` and the other query params, aborting any in-flight stale request.
 onMounted(() => {
-  watch([searchTerm, page, version, category, sort, order], async ([q, p, v, c, s, o]) => {
+  watch([searchTerm, page, version, category, module, sort, order], async ([q, p, v, c, m, s, o]) => {
     searchAbort?.abort()
     if (!q) {
       filtered.value = null
@@ -75,7 +78,7 @@ onMounted(() => {
     searchPending.value = true
     try {
       filtered.value = await $fetch('/api/hits', {
-        query: { page: p, version: v, category: c, sort: s, order: o, q },
+        query: { page: p, version: v, category: c, module: m, sort: s, order: o, q },
         signal: searchAbort.signal,
       })
     }
@@ -125,6 +128,16 @@ function selectCategory(event: Event) {
     name: 'hits-list',
     params: { sort: sort.value, order: order.value },
     query: value ? { ...rest, category: value } : rest,
+  })
+}
+
+function selectModule(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const { page: _omit, module: _module, ...rest } = route.query
+  router.push({
+    name: 'hits-list',
+    params: { sort: sort.value, order: order.value },
+    query: value ? { ...rest, module: value } : rest,
   })
 }
 
@@ -216,6 +229,13 @@ onUnmounted(() => { if (inputDebounceTimer) clearTimeout(inputDebounceTimer) })
         <select id="hits-category" :value="category ?? ''" @change="selectCategory">
           <option value="">all</option>
           <option v-for="c in SITE_CATEGORIES" :key="c" :value="c">{{ categoryLabel(c) }}</option>
+        </select>
+      </span>
+      <span class="category-control">
+        <label for="hits-module" class="control-label">module:</label>
+        <select id="hits-module" :value="module ?? ''" @change="selectModule">
+          <option value="">all</option>
+          <option v-for="m in NUXT_MODULES" :key="m" :value="m">{{ m }}</option>
         </select>
       </span>
       <span class="search-control">

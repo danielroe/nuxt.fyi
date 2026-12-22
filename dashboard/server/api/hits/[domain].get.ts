@@ -40,6 +40,7 @@ export default defineEventHandler(async (event): Promise<HitDetailResponse> => {
     httpStatus: scan.http_status,
     hostingPlatform: scan.hosting_platform,
     hostingCdn: scan.hosting_cdn,
+    modules: scan.modules,
     image: imageSourcesFor({
       ogImage: scan.og_image,
       screenshotKey: scan.screenshot_key,

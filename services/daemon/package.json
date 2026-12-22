@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./categories": "./src/categories.ts",
+    "./modules": "./src/modules.ts",
     "./pipeline": "./src/pipeline/index.ts",
     "./queue": "./src/queue/vercel.ts",
     "./store": "./src/store.ts",
@@ -34,6 +35,7 @@
     "backfill-images": "node --env-file-if-exists=../../.env src/cli/backfill-images.ts",
     "backfill-nsfw": "node --env-file-if-exists=../../.env src/cli/backfill-nsfw.ts",
     "backfill-categories": "node --env-file-if-exists=../../.env src/cli/backfill-categories.ts",
+    "backfill-modules": "node --env-file-if-exists=../../.env src/cli/backfill-modules.ts",
     "import-sqlite": "node --env-file-if-exists=../../.env src/cli/import-sqlite.ts",
     "decode-entities": "node --env-file-if-exists=../../.env src/cli/decode-entities.ts"
   },

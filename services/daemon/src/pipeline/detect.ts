@@ -127,6 +127,7 @@ export async function handleDetect(message: Messages['detect'], deps: PipelineDe
       httpStatus: outcome.httpStatus,
       hostingPlatform: outcome.hostingPlatform,
       hostingCdn: outcome.hostingCdn,
+      modules: merged.modules,
     })
     const next = nextHandoff(message, {
       isNuxt: merged.isNuxt,

@@ -104,6 +104,17 @@ const backTo = computed<RouteLocationRaw>(() => {
         <template v-if="data.hostingPlatform"> &middot; hosted on <strong class="hosting">{{ data.hostingPlatform }}</strong></template>
         <template v-if="data.hostingCdn"> &middot; behind <strong class="hosting">{{ data.hostingCdn }}</strong></template>
       </p>
+      <p v-if="data.modules?.length" class="muted small">
+        modules:
+        <template v-for="(name, index) in data.modules" :key="name">
+          <template v-if="index">, </template>
+          <NuxtLink
+            :to="{ name: 'hits-list', params: {}, query: { module: name } }"
+            class="module"
+            :title="`more sites using ${name}`"
+          >{{ name }}</NuxtLink>
+        </template>
+      </p>
       <p v-if="data.outcome === 'blocked'" class="blocked-note">
         last scan was blocked by a bot wall<template v-if="data.blockSignal"> ({{ data.blockSignal }})</template>;
         this data may be stale or incomplete.
@@ -163,5 +174,7 @@ h1 { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .notifications strong.channel-bluesky { color: #4ca3ff; }
 .small { font-size: 0.85rem; }
 .hosting { color: var(--fg); }
+.module { color: var(--fg); }
+.module:hover { color: var(--accent); }
 .blocked-note { color: #e0a458; font-size: 0.9rem; }
 </style>
